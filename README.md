@@ -6,7 +6,7 @@ A tool for adding textures and color to 3D models. Open an STL, OBJ or 3MF file,
 
 ## Download
 
-**[Download Texture-Press.html](https://github.com/Bloorfer/texture-press/releases/latest/download/Texture-Press.html)** (about 1 MB). This link always gives you the newest version.
+**[Get Texture-Press.html](https://github.com/Bloorfer/texture-press/blob/main/Texture-Press.html)** (about 1 MB), then click the **Download raw file** button (a down arrow) at the top right of the file. This page always has the newest version.
 
 Double-click the file to open it in your browser. There is nothing to install, it works without internet, and your models never leave your computer. It has been tested in Chrome's engine; other browsers may work too.
 
