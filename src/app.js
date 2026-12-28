@@ -10,7 +10,7 @@ const css = c => `rgb(${c})`;
 const CAP = 3e6;
 
 /* ---------- state ---------- */
-const newZone = (id = 'diamond', scale = 1) => { const p = P.get(id); return { src: { kind: 'pattern', id }, size: +(p.size * scale).toFixed(2), depth: p.depth, mode: 'raise', angle: 0, soft: 0, seed: 0, invert: false, dx: 0, dy: 0, wrap: 'auto', axis: 'auto', border: 0.8, edges: true, undersides: false, repeat: 'once', stamp: null, color: null, low: null, two: false, level: 0.5 }; };
+const newZone = (id = 'diamond', scale = 1) => { const p = P.get(id); return { src: { kind: 'pattern', id }, size: +(p.size * scale).toFixed(2), depth: p.depth, mode: 'raise', angle: 0, soft: 0, seed: 0, invert: false, dx: 0, dy: 0, wrap: 'auto', axis: 'auto', border: 0.8, blend: true, edges: true, undersides: false, repeat: 'once', stamp: null, color: null, low: null, two: false, level: 0.5 }; };
 let S = { zones: [newZone()], on: 0, sel: new Uint8Array(0), strokes: [], angleTol: 32, pick: null, paint: false, base: '#d8d5dc' }; // everything undo covers. pick: areas made by splitting faces
 let doc = { name: 'knob', sample: 'knob', buf: null, xform: null };                          // the open model
 let prefs = { quality: 0.4, format: 'stl', nozzle: 0.4 };
@@ -314,7 +314,7 @@ const seg = (id, get, set) => { $(id).onclick = e => { const v = e.target.datase
 seg('mode', () => zone().mode, v => edit(() => { zone().mode = v; }));
 seg('repeat', () => zone().repeat, v => edit(() => { const z = zone(); z.repeat = v; if (v === 'once') { if (!z.stamp) autoPlace(); } }));
 seg('quality', () => prefs.quality, v => { prefs.quality = +v; changed(); });
-for (const id of ['invert', 'edges', 'undersides']) { $(id).onchange = e => edit(() => { zone()[id] = e.target.checked; }); ctls.push(() => { $(id).checked = zone()[id]; }); }
+for (const id of ['blend', 'invert', 'edges', 'undersides']) { $(id).onchange = e => edit(() => { zone()[id] = e.target.checked; }); ctls.push(() => { $(id).checked = zone()[id] ?? id === 'blend'; }); } // models saved before Blend existed get it too
 for (const id of ['wrap', 'axis']) { $(id).onchange = e => edit(() => { zone()[id] = e.target.value; }); ctls.push(() => { $(id).value = zone()[id]; }); }
 const setSeed = v => { if (zone().src.kind === 'pattern' && P.get(zone().src.id).random) edit(() => { zone().seed = v; }); };
 $('shuffle').onclick = () => setSeed(roll(zone().src.id));

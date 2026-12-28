@@ -36,7 +36,7 @@ function job(q) {
   const zones = q.zones.map((z, i) => {
     const flat = z.src.id === 'plain', p = z.src.kind === 'pattern' ? Patterns.get(z.src.id) : null, wide = p && !flat ? wideFor(z, i + 1, q) : 1, map = (!flat && mapFor(z, wide)) || { w: 4, h: 4, data: new Float32Array(16), aspect: 1 };
     return { flat, two: z.two || !p, level: p ? z.level ?? 0.5 : 0.5, map, once: !p && z.repeat === 'once', size: p ? z.size * p.n * wide : z.repeat === 'mirror' ? z.size * 2 : z.size, depth: z.depth, mode: z.mode, angle: z.angle, dx: z.dx, dy: z.dy, wrap: z.wrap, axis: z.axis,
-      border: z.border, edges: z.edges, undersides: z.undersides, crisp: !!p && p.crisp && z.soft < 0.15, feat: p ? p.feat * z.size : z.size / 30, stamp: z.stamp };
+      border: z.border, join: z.blend === false || flat || (!p && z.repeat === 'once') ? 0 : Math.max(z.border, z.size * 0.45), edges: z.edges, undersides: z.undersides, crisp: !!p && p.crisp && z.soft < 0.15, feat: p ? p.feat * z.size : z.size / 30, stamp: z.stamp };
   });
   return { zones, sel: q.sel, strokes: q.strokes, paint: q.paint };
 }

@@ -6,7 +6,7 @@ run() { local n="$*"; if timeout 170 node "$@" > "out/${n// /_}.log" 2>&1 && ! g
 rm -f out/failed
 batch() { while read -r l; do [ -n "$l" ] && run $l & done; wait; }
 batch <<< $'core.test.mjs rest\ncore.test.mjs knob,box\nfiles.mjs\nseeds.mjs'
-batch <<< $'color.mjs\nflip.mjs\nparts.mjs head 6 14\noffline.cjs'
+batch <<< $'blend.mjs\ncolor.mjs\nflip.mjs\nparts.mjs head 6 14\noffline.cjs'
 batch <<< $'ui.cjs core\nui.cjs files\nui.cjs save'
 batch <<< $'ui.cjs stamp\nui.cjs sizes\nui.cjs holes'
 batch <<< $'lines.cjs\nshuf.cjs\nflip.cjs'

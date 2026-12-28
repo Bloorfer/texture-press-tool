@@ -164,6 +164,11 @@ function segment(m, angle) { // groups triangles into smooth faces, then works o
   start.push(w);
   Object.assign(m, { region, nr, order, start, angle, regions: [] });
   for (let r = 0; r < nr; r++) m.regions.push(fit(m, r));
+  // a few stray facets inside a sculpted surface are part of the sculpture, not flat faces of their own
+  const all = A.reduce((a, b) => a + b, 0), near = new Float64Array(nr * 2);
+  for (let e = 0; e < E.n; e++) { if (E.count[e] !== 2) continue; const a = region[E.t0[e]], b = region[E.t1[e]]; if (a === b) continue; const p = E.a[e] * 3, q = E.b[e] * 3, l = hypot(P[p] - P[q], P[p + 1] - P[q + 1], P[p + 2] - P[q + 2]);
+    near[a * 2] += l; near[b * 2] += l; if (m.regions[b].kind === 'free') near[a * 2 + 1] += l; if (m.regions[a].kind === 'free') near[b * 2 + 1] += l; }
+  for (let r = 0; r < nr; r++) if (m.regions[r].kind !== 'free' && start[r + 1] - start[r] <= 40 && m.regions[r].area < all * 0.003 && near[r * 2 + 1] > near[r * 2] * 0.6) m.regions[r].kind = 'free';
   cornerNormals(m);
   return m;
 }
@@ -306,24 +311,52 @@ function field(m, job, target) {
     return r;
   }
 
+  // creases in a sculpted surface: the texture rolls over them, so directions are blended across
+  const solid = k => k && !zones[k].flat && !zones[k].once, SOFT = cos(70 * DEG), roll = max(0.6, ...job.zones.filter(z => !z.flat).map(z => z.depth * 4));
+  const softAt = e => { const a = E.t0[e], b = E.t1[e]; return b >= 0 && E.count[e] === 2 && region[a] !== region[b] && regions[region[a]].kind === 'free' && regions[region[b]].kind === 'free' && N[a * 3] * N[b * 3] + N[a * 3 + 1] * N[b * 3 + 1] + N[a * 3 + 2] * N[b * 3 + 2] > SOFT; };
+  const soft = []; for (let e = 0; e < E.n; e++) if ((sel[E.t0[e]] || (E.t1[e] >= 0 && sel[E.t1[e]]) || strokes.length) && softAt(e)) soft.push(e);
+  let CG = null, cs = null;
+  if (soft.length) {
+    const at = new Map(), corner = (t, v) => cn[t * 3 + (T[t * 3] === v ? 0 : T[t * 3 + 1] === v ? 1 : 2)];
+    for (const e of soft) for (const v of [E.a[e], E.b[e]]) { let q = at.get(v); if (!q) at.set(v, q = new Set()); q.add(corner(E.t0[e], v)); q.add(corner(E.t1[e], v)); }
+    const dir = new Map(); for (const [v, q] of at) { const n = [0, 0, 0]; for (const c of q) for (let k = 0; k < 3; k++) n[k] += CN[c * 3 + k]; dir.set(v, unit(n)); }
+    cs = new Float64Array(soft.length * 14); const it = [];
+    soft.forEach((e, i) => { const a = E.a[e], b = E.b[e], o = i * 14, n = dir.get(a), q = dir.get(b); let l = 0; for (let k = 0; k < 3; k++) { cs[o + k] = P[a * 3 + k]; cs[o + 3 + k] = P[b * 3 + k] - P[a * 3 + k]; cs[o + 6 + k] = n[k]; cs[o + 9 + k] = q[k] - n[k]; l += cs[o + 3 + k] ** 2; } cs[o + 12] = region[E.t0[e]]; cs[o + 13] = region[E.t1[e]];
+      it.push([0, 1, 2].map(k => min(P[a * 3 + k], P[b * 3 + k])).concat([0, 1, 2].map(k => max(P[a * 3 + k], P[b * 3 + k])))); });
+    CG = makeGrid(m.box, max(roll, m.box.diag / 90), it, roll);
+  }
+  function rollOver(x, y, z, t) { // bends n3 toward the shared direction near a crease
+    const c = CG.cellOf(x, y, z), r = region[t]; if (c < 0) return; const e2 = (roll * 0.01) ** 2, own = 9 / roll; let X = n3[0] * own, Y = n3[1] * own, W = n3[2] * own, any = false;
+    for (let i = CG.count[c], n = CG.count[c + 1]; i < n; i++) { const o = CG.list[i] * 14; if (cs[o + 12] !== r && cs[o + 13] !== r) continue;
+      const bx = cs[o + 3], by = cs[o + 4], bz = cs[o + 5], px = x - cs[o], py = y - cs[o + 1], pz = z - cs[o + 2], l2 = bx * bx + by * by + bz * bz; let f = l2 ? (px * bx + py * by + pz * bz) / l2 : 0; f = f < 0 ? 0 : f > 1 ? 1 : f;
+      const d2 = (px - f * bx) ** 2 + (py - f * by) ** 2 + (pz - f * bz) ** 2; if (d2 >= roll * roll) continue; const g = 1 - sqrt(d2) / roll, w = min(sqrt(l2), roll) * g * g / (d2 + e2); any = true;
+      X += w * (cs[o + 6] + f * cs[o + 9]); Y += w * (cs[o + 7] + f * cs[o + 10]); W += w * (cs[o + 8] + f * cs[o + 11]); }
+    if (!any) return; const l = sqrt(X * X + Y * Y + W * W); if (l > 1e-9) { n3[0] = X / l; n3[1] = Y / l; n3[2] = W / l; }
+  }
+
   // outlines the texture must fade out at: edges of the selection (0) and sharp corners (1)
-  const reach = max(0.02, ...job.zones.map(z => max(z.border, z.depth * 1.15))), seg = [], sk = [], sr = [], sc = []; const sharp = cos(28 * DEG);
+  const reach = max(0.02, ...job.zones.map(z => max(z.border, z.depth * 1.15, z.join || 0))), seg = [], sk = [], sr = [], sc = [], sj = []; const sharp = cos(28 * DEG);
   for (let e = 0; e < E.n; e++) { const a = E.t0[e], b = E.t1[e]; let kind = -1;
     if (b < 0 || E.count[e] !== 2) { if (sel[a] || strokes.length) kind = 0; } else if (sel[a] !== sel[b]) kind = 0;
     if (kind && b >= 0 && region[a] !== region[b] && (sel[a] || sel[b] || strokes.length) && N[a * 3] * N[b * 3] + N[a * 3 + 1] * N[b * 3 + 1] + N[a * 3 + 2] * N[b * 3 + 2] < sharp) kind = 1;
-    const both = !kind && b >= 0 && region[a] !== region[b] && N[a * 3] * N[b * 3] + N[a * 3 + 1] * N[b * 3 + 1] + N[a * 3 + 2] * N[b * 3 + 2] < sharp;
-    if (kind >= 0) { const p = E.a[e] * 3, q = E.b[e] * 3; seg.push(P[p], P[p + 1], P[p + 2], P[q], P[q + 1], P[q + 2]); sk.push(both ? 2 : kind); sr.push(region[a], b >= 0 ? region[b] : region[a]);
+    const easy = kind >= 0 && softAt(e); if (easy && kind) kind = -1; // rolled over instead
+    // two textures side by side: they interlock (kind 3) instead of both fading out
+    if (!kind && b >= 0 && E.count[e] === 2 && sel[a] !== sel[b] && solid(sel[a]) && solid(sel[b]) && zones[sel[a]].join > 0 && zones[sel[b]].join > 0 && (easy || region[a] === region[b] || N[a * 3] * N[b * 3] + N[a * 3 + 1] * N[b * 3 + 1] + N[a * 3 + 2] * N[b * 3 + 2] >= sharp)) kind = 3;
+    const both = !kind && !easy && b >= 0 && region[a] !== region[b] && N[a * 3] * N[b * 3] + N[a * 3 + 1] * N[b * 3 + 1] + N[a * 3 + 2] * N[b * 3 + 2] < sharp;
+    if (kind >= 0) { const p = E.a[e] * 3, q = E.b[e] * 3; seg.push(P[p], P[p + 1], P[p + 2], P[q], P[q + 1], P[q + 2]); sk.push(both ? 2 : kind); sj.push(a, b); sr.push(region[a], b >= 0 ? region[b] : region[a]);
       let bend = 0; if (kind === 1 || (both && strokes.length)) { let o = 0; for (let k = 0; k < 3; k++) { const v = T[b * 3 + k]; if (v !== E.a[e] && v !== E.b[e]) o = v * 3; } bend = (P[o] - P[p]) * N[a * 3] + (P[o + 1] - P[p + 1]) * N[a * 3 + 1] + (P[o + 2] - P[p + 2]) * N[a * 3 + 2] > 0 ? 1 : -1; }
       sc.push(bend); } } // bend: 1 = inside corner, -1 = outside corner
   const ns = sk.length; let G = null;
   if (ns) { const it = []; for (let i = 0; i < ns; i++) { const s = i * 6; it.push([min(seg[s], seg[s + 3]), min(seg[s + 1], seg[s + 4]), min(seg[s + 2], seg[s + 5]), max(seg[s], seg[s + 3]), max(seg[s + 1], seg[s + 4]), max(seg[s + 2], seg[s + 5])]); }
     G = makeGrid(m.box, max(reach, m.box.diag / 90), it, reach); }
   let dSel = 0, dSharp = 0, dIn = 0, dOut = 0;
-  function dist(x, y, z, r) {
-    dSel = dSharp = dIn = dOut = 1e9; if (!G) return; const c = G.cellOf(x, y, z); if (c < 0) return;
+  const near = new Float64Array(zones.length), nearT = new Int32Array(zones.length); // closest neighbouring texture of each kind, and a triangle of it
+  function dist(x, y, z, r, k) {
+    near.fill(1e9); dSel = dSharp = dIn = dOut = 1e9; if (!G) return; const c = G.cellOf(x, y, z); if (c < 0) return;
     for (let i = G.count[c], n = G.count[c + 1]; i < n; i++) { const s = G.list[i]; if (sr[s * 2] !== r && sr[s * 2 + 1] !== r) continue; const o = s * 6;
       const ax = seg[o], ay = seg[o + 1], az = seg[o + 2], bx = seg[o + 3] - ax, by = seg[o + 4] - ay, bz = seg[o + 5] - az, px = x - ax, py = y - ay, pz = z - az;
       let t = (px * bx + py * by + pz * bz) / (bx * bx + by * by + bz * bz); t = t < 0 ? 0 : t > 1 ? 1 : t; const ex = px - t * bx, ey = py - t * by, ez = pz - t * bz, d = ex * ex + ey * ey + ez * ez;
+      if (sk[s] === 3) { const a = sj[s * 2], b = sj[s * 2 + 1], o = sel[a] === k ? b : sel[b] === k ? a : -1; if (o >= 0 && d < near[sel[o]]) { near[sel[o]] = d; nearT[sel[o]] = o; } continue; }
       if (sk[s] !== 1 && d < dSel) dSel = d; if (sk[s] && d < dSharp) dSharp = d; if (sc[s] > 0) { if (d < dIn) dIn = d; } else if (sc[s] && d < dOut) dOut = d; }
     dSel = sqrt(dSel); dSharp = sqrt(dSharp); dIn = sqrt(dIn); dOut = sqrt(dOut);
   }
@@ -332,26 +365,37 @@ function field(m, job, target) {
   let SG = null;
   if (strokes.length) { const R = max(...strokes.map(s => s.r)); SG = makeGrid(m.box, max(R, m.box.diag / 90), strokes.map(s => [s.x - s.r, s.y - s.r, s.z - s.r, s.x + s.r, s.y + s.r, s.z + s.r]), 0); }
 
-  let zoneAt = 0; // set by weight()
+  let zoneAt = 0, others = 0; // set by weight()
+  const oz = new Int32Array(zones.length), ot = new Int32Array(zones.length), os = new Float64Array(zones.length), og = new Float64Array(zones.length); // other textures here: zone, triangle, share, strength
+  const trim = (z, g, nz) => { if (z.edges) g *= fade(dSharp, z.border); if (z.undersides) g *= clamp((nz + 0.72) / 0.12, 0, 1); return g; };
+  let own = 1; // share of the main texture; the largest one here
   function weight(x, y, w, t, nx, ny, nz) {
-    let k = sel[t]; dist(x, y, w, region[t]);
+    let k = sel[t]; dist(x, y, w, region[t], k); others = 0; own = 1;
     let g = k ? fade(dSel, Z[k].border) : 0;
+    if (k) for (let j = 1; j < near.length; j++) if (near[j] < 1e8) { const d = sqrt(near[j]), b = max(Z[k].join, Z[j].join); if (d < b) { const q = d / b; oz[others] = j; ot[others] = nearT[j]; os[others] = 1 - q * q * (3 - 2 * q); og[others++] = fade(dSel, Z[j].border); } }
     if (SG) { const c = SG.cellOf(x, y, w); if (c >= 0) for (let i = SG.count[c], n = SG.count[c + 1]; i < n; i++) { const s = strokes[SG.list[i]], dx = x - s.x, dy = y - s.y, dz = w - s.z, d = dx * dx + dy * dy + dz * dz; if (d >= s.r * s.r || nx * s.n[0] + ny * s.n[1] + nz * s.n[2] < 0.1) continue;
       const q = sqrt(d) / s.r, f = q < 0.7 ? 1 : 1 - (q - 0.7) / 0.3;
-      if (s.k === k) g = max(g, f); else if (!g) { if (s.k) { k = s.k; g = f; } } else if (f >= 0.5) { k = s.k; g = k ? (f - 0.5) * 2 : 0; } else g = min(g, 1 - 2 * f); } }
+      if (s.k === k) { g = max(g, f); own = max(own, f); for (let j = 0; j < others; j++) os[j] = min(os[j], 1 - f); } else if (!g) { if (s.k) { k = s.k; g = f; own = 1; others = 0; } }
+      else if (solid(k) && solid(s.k) && Z[k].join > 0 && Z[s.k].join > 0) { // painting one texture over another: share the ground
+        let j = 0; while (j < others && oz[j] !== s.k) j++; if (j === others) { oz[j] = s.k; ot[j] = t; os[j] = 0; og[j] = 0; others++; }
+        os[j] = max(os[j], f); og[j] = max(og[j], f, g); own = min(own, 1 - f); for (let i = 0; i < others; i++) if (i !== j) os[i] = min(os[i], 1 - f);
+        if (os[j] >= own) { const a = os[j], b = og[j]; oz[j] = k; ot[j] = t; os[j] = own; og[j] = g; k = s.k; own = a; g = b; } }
+      else { if (f >= 0.5) { k = s.k; g = k ? (f - 0.5) * 2 : 0; others = 0; own = 1; } else { const h = 1 - 2 * f; g = min(g, h); for (let j = 0; j < others; j++) og[j] = min(og[j], h); } } } }
     if (!k || !g) { zoneAt = 0; return 0; }
     const z = Z[k]; if (!z) { zoneAt = 0; return 0; }
     zoneAt = k;
-    if (z.edges) g *= fade(dSharp, z.border);
-    if (z.undersides) g *= clamp((nz + 0.72) / 0.12, 0, 1);
-    return g;
+    return trim(z, g, nz);
   }
+  const rise = (z, x, y, w, t, nx, ny, nz) => { const h = height(z, x, y, w, t, nx, ny, nz); return z.depth * (z.mode === 'raise' ? h : z.once ? (z.mode === 'cut' ? -h : h - 0.5) : z.mode === 'cut' ? h - 1 : h - 0.5); };
+  const top = z => z.depth * (z.mode === 'raise' ? 1 : z.mode === 'cut' ? 0 : 0.5);
   function lift(x, y, w, t, nx, ny, nz) {
     const g = weight(x, y, w, t, nx, ny, nz); if (!g) return 0;
     const z = Z[zoneAt]; if (z.flat) return 0; if (z.once && z.plane && nx * z.plane.n[0] + ny * z.plane.n[1] + nz * z.plane.n[2] < 0.15) return 0;
-    const h = height(z, x, y, w, t, nx, ny, nz);
+    let h = g * rise(z, x, y, w, t, nx, ny, nz);
+    // where textures meet, whichever stands taller shows; the neighbour sinks away with distance
+    if (others) { const low = top(z) - z.depth, near = g; for (let j = 0; j < others; j++) { const o = Z[oz[j]], s = trim(o, og[j], nz) * rise(o, x, y, w, ot[j], nx, ny, nz) - max(0, own - os[j]) * near * max(0, top(o) - low); if (s > h) h = s; } }
     // near a corner, stop before running into the texture coming from the other face
-    return clamp(g * z.depth * (z.mode === 'raise' ? h : z.once ? (z.mode === 'cut' ? -h : h - 0.5) : z.mode === 'cut' ? h - 1 : h - 0.5), -dOut * 0.9, dIn * 0.9);
+    return clamp(h, -dOut * 0.9, dIn * 0.9);
   }
   // which color shows at the point last pushed: 0 = bare model, 2k-1 = texture k, 2k = its low parts
   let inkAt = 0;
@@ -371,7 +415,7 @@ function field(m, job, target) {
     let q = 1 / 3, s = 1 / 3; if (D > 1e-12 * uu * vv) { q = clamp((vv * wu - uv * wv) / D, 0, 1); s = clamp((uu * wv - uv * wu) / D, 0, 1 - q); }
     const p = 1 - q - s, i = cn[t * 3] * 3, j = cn[t * 3 + 1] * 3, k = cn[t * 3 + 2] * 3;
     const X = CN[i] * p + CN[j] * q + CN[k] * s, Y = CN[i + 1] * p + CN[j + 1] * q + CN[k + 1] * s, W = CN[i + 2] * p + CN[j + 2] * q + CN[k + 2] * s, l = sqrt(X * X + Y * Y + W * W) || 1;
-    n3[0] = X / l; n3[1] = Y / l; n3[2] = W / l; return n3;
+    n3[0] = X / l; n3[1] = Y / l; n3[2] = W / l; if (CG && regions[region[t]].kind === 'free') rollOver(x, y, z, t); return n3;
   }
   const boxHits = (x0, y0, z0, x1, y1, z1) => { for (const s of strokes) { const a = max(x0 - s.x, 0, s.x - x1), b = max(y0 - s.y, 0, s.y - y1), c = max(z0 - s.z, 0, s.z - z1); if (a * a + b * b + c * c < s.r * s.r) return true; } return false; };
   return { Z, push, weight, normalAt, strokes, boxHits, SG, zone: () => zoneAt, ink: () => inkAt, reach };

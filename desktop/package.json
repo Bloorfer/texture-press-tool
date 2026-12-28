@@ -1,7 +1,7 @@
 {
   "name": "texture-press",
   "productName": "Texture Press",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "description": "Adds printable textures to STL, OBJ and 3MF models",
   "author": "Texture Press",
   "license": "UNLICENSED",
