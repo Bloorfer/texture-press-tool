@@ -1,0 +1,49 @@
+{
+  "name": "texture-press",
+  "productName": "Texture Press",
+  "version": "0.9.0",
+  "description": "Adds printable textures to STL, OBJ and 3MF models",
+  "author": "Texture Press",
+  "license": "UNLICENSED",
+  "private": true,
+  "main": "app/main.js",
+  "build": {
+    "appId": "app.texturepress.desktop",
+    "files": [
+      "app/**"
+    ],
+    "directories": {
+      "output": "out"
+    },
+    "electronLanguages": [
+      "en-US"
+    ],
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "category": "Graphics",
+      "icon": "app/icon.png",
+      "artifactName": "Texture-Press-linux.${ext}"
+    },
+    "win": {
+      "target": [
+        "portable"
+      ],
+      "icon": "app/icon.png",
+      "artifactName": "Texture-Press-windows.${ext}"
+    },
+    "publish": null,
+    "toolsets": {
+      "appimage": "1.0.3"
+    }
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2"
+  },
+  "scripts": {
+    "dist": "cp ../Texture-Press.html app/index.html && electron-builder --linux --win --x64"
+  }
+}

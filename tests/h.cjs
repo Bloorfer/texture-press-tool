@@ -1,0 +1,14 @@
+const http=require('http'),fs=require('fs'),path=require('path'),{chromium}=require('playwright');
+const SITE=path.join(__dirname,'../src'),NM=path.join(__dirname,'../node_modules'),OUT=__dirname+'/out/';
+const T={'.html':'text/html','.js':'text/javascript','.css':'text/css'};
+exports.OUT=OUT;
+exports.start=async(o={})=>{const srv=http.createServer((q,r)=>{const f=path.join(SITE,q.url==='/'?'index.html':q.url.split('?')[0]);fs.readFile(f,(e,d)=>{if(e){r.writeHead(404);return r.end()}r.writeHead(200,{'content-type':T[path.extname(f)]||'application/octet-stream'});r.end(d)})}).listen(0);
+ await new Promise(r=>srv.once('listening',r));
+ const b=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']}),cx=await b.newContext({viewport:{width:1280,height:800},acceptDownloads:true,...o}),p=await cx.newPage(),errs=[];
+ p.on('console',m=>{if(m.type()==='error'&&!/Failed to load resource/.test(m.text()))errs.push(m.text())});p.on('pageerror',e=>errs.push('PAGE '+e.stack));
+ await cx.route(/cdn\.jsdelivr\.net/,r=>{const f=r.request().url().replace(/.*\/npm\/(three-mesh-bvh|three)@[^/]+/,NM+'/$1');r.fulfill({path:f,contentType:'text/javascript'})});
+ const cache=OUT+'fonts/';fs.mkdirSync(cache,{recursive:true});
+ await cx.route(/fonts\.(googleapis|gstatic)\.com/,async r=>{const u=r.request().url(),k=cache+require('crypto').createHash('md5').update(u).digest('hex');try{if(!fs.existsSync(k)){const cp=require('child_process').execFileSync('curl',['-sfL','-m','15','-A',await p.evaluate(()=>navigator.userAgent),'-o',k,u])}r.fulfill({path:k,headers:{'access-control-allow-origin':'*'},contentType:/css2/.test(u)?'text/css':'font/woff2'})}catch{r.abort()}});
+ const url='http://localhost:'+srv.address().port+'/';
+ const settle=async()=>{await p.waitForFunction(()=>document.documentElement.dataset.ready,null,{timeout:60000});for(let a='',i=0;i<200;i++){await p.waitForTimeout(250);const s=await p.evaluate(()=>document.documentElement.dataset.ready+document.getElementById('busy').hidden);if(s===a&&s.endsWith('true'))break;a=s}};
+ return{b,cx,p,errs,url,settle,stop:async()=>{await b.close();srv.close()}}};

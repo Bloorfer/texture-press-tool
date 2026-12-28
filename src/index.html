@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Texture Press</title>
+<meta name="claude:search" content="Texture Press is a 3D print texture tool, Open an STL, OBJ or 3MF model, click or brush the faces to cover, pick a knurl, leather, wood, carbon fiber, hex, crystal or other pattern, shuffle natural ones so no two parts match, or press in your own image or text, color it for multicolor printing, then save a new STL or 3MF. A 3D model sits on a gold print bed beside a panel of swatch cards and sliders.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@600;700&family=Barlow:wght@400;500;600&family=Black+Ops+One&display=swap">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.min.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/","three-mesh-bvh":"https://cdn.jsdelivr.net/npm/three-mesh-bvh@0.8.3/build/index.module.js"}}</script>
+</head>
+<body>
+<header>
+  <h1>Texture Press</h1>
+  <button id="open" class="solid">Open<span> model</span></button>
+  <input id="file" type="file" accept=".stl,.obj,.3mf" hidden>
+  <label class="pick">Samples
+    <select id="sample" aria-label="Load a sample model"><option value="">Choose…</option><option value="knob">Knob</option><option value="handle">Tool handle</option><option value="box">Box</option><option value="vase">Vase</option><option value="ball">Ball</option><option value="tile">Flat tile</option></select></label>
+  <span class="gap"></span>
+  <button id="undo" title="Undo (Ctrl+Z)" aria-label="Undo"><svg viewBox="0 0 24 24"><path d="M9 6 4 11l5 5M4.5 11H14a5 5 0 0 1 0 10h-3"/></svg></button>
+  <button id="redo" title="Redo (Ctrl+Shift+Z)" aria-label="Redo"><svg viewBox="0 0 24 24"><path d="m15 6 5 5-5 5M19.5 11H10a5 5 0 0 0 0 10h3"/></svg></button>
+  <claude-share></claude-share>
+</header>
+<main>
+  <section id="stage" aria-label="3D view">
+    <canvas id="view" tabindex="0" aria-label="Model. Drag to turn, scroll to zoom, click a face to texture it."></canvas>
+    <div id="tools" role="toolbar" aria-label="Selection tools">
+      <button id="tFace" aria-pressed="true" title="Click whole faces (F)"><svg viewBox="0 0 24 24"><path d="m12 3 8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12 4 7.5"/><path class="f" d="m12 3 8 4.5-8 4.5-8-4.5z"/></svg>Faces</button>
+      <button id="tSplit" aria-pressed="false" title="Divide a face into parts (S)"><svg viewBox="0 0 24 24"><path d="m12 3 8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 3c-3 5 4 6 1 10-2 3 0 5-1 8" stroke-dasharray="2.5 3"/></svg>Split</button>
+      <button id="tBrush" aria-pressed="false" title="Paint an area (B)"><svg viewBox="0 0 24 24"><path d="M20 4 11 13M8 13c-3 0-3 3-3 4 0 2-2 3-2 3s8 1 8-4c0-2-1-3-3-3z"/></svg>Brush</button>
+      <span class="bar"></span>
+      <button id="mAdd" aria-pressed="true" title="Add faces to this texture">Add</button>
+      <button id="mSub" aria-pressed="false" title="Take faces away (or hold Shift)">Remove</button>
+      <label id="brushSize" hidden>Brush <input id="brush" type="range" min="0" max="100" value="40" aria-label="Brush size"></label>
+    </div>
+    <div id="views" role="toolbar" aria-label="View">
+      <button id="vFit" title="Fit to view (0)">Fit</button><button id="vTop" title="Look from above (7)">Top</button><button id="vFront" title="Look from the front (1)">Front</button>
+      <button id="vMesh" aria-pressed="false" title="Show triangles (W)">Mesh</button>
+      <button id="vOrig" title="Hold to see the original (O)">Hold for original</button>
+    </div>
+    <div id="readout"><p id="name"></p><p id="dims"></p></div>
+    <div id="under">
+      <div id="splitBar" hidden>
+        <div class="seg" id="how" role="radiogroup" aria-label="How to split"><button data-v="crease" title="Follows the folds and grooves in the surface">By shape</button><button data-v="angle" title="Separates top, front, sides and so on">By direction</button><button data-v="line" title="Draw a straight cut">With a line</button><button data-v="join" title="Put two areas together">Join</button></div>
+        <label id="partsRow">Parts <input id="parts" type="range" min="2" max="40" step="1" value="6"><output id="partsN"></output></label>
+        <button id="unsplit">Remove all splits</button><button id="splitDone" class="solid">Done</button>
+      </div>
+      <p id="hint" role="status">Starting up…</p>
+    </div>
+    <svg id="cutLine" hidden><line/></svg>
+    <div id="busy" hidden><i></i><span></span></div>
+    <div id="drop" hidden>Drop to open</div>
+  </section>
+  <aside id="panel" aria-label="Texture settings">
+    <div class="scrolls">
+      <div id="zones" role="tablist" aria-label="Textures on this model"></div>
+
+      <section>
+        <div class="row"><h2>Where it goes</h2><span id="cover"></span></div>
+        <div class="chips" id="quick"><button data-q="all">Everything</button><button data-q="sides">Sides</button><button data-q="top">Top</button><button data-q="nobase">All but base</button><button data-q="none">Clear</button></div>
+      </section>
+
+      <section>
+        <h2>Pattern</h2>
+        <div class="chips" id="groups"></div>
+        <div id="swatches" role="listbox" aria-label="Patterns"></div>
+        <input id="imgFile" type="file" accept="image/*" hidden>
+        <div id="version" hidden><button id="shuffle" title="New version of this pattern (R)"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3.5"/><path class="d" d="M8.6 8.6h.01M15.4 8.6h.01M12 12h.01M8.6 15.4h.01M15.4 15.4h.01"/></svg>Shuffle</button><label>Version <input id="seed" type="number" min="0" max="99999" step="1" title="Type the same number to get the same look again"></label></div>
+        <div id="own" hidden>
+          <div id="textBox"><label class="full">Text <textarea id="txt" rows="2" maxlength="300" spellcheck="false" placeholder="Press Enter for a new line"></textarea></label>
+            <label>Lettering <select id="font"><option value="cond">Condensed</option><option value="sans">Plain</option><option value="stencil">Stencil</option><option value="serif">Serif</option><option value="mono">Typewriter</option></select></label>
+            <label id="gapBox">Line spacing <select id="gap"><option value="0.8">Tight</option><option value="1">Normal</option><option value="1.3">Loose</option></select></label>
+            <div class="seg full" id="align" role="radiogroup" aria-label="Line alignment"><button data-v="left">Left</button><button data-v="center">Center</button><button data-v="right">Right</button></div></div>
+          <button id="imgPick">Choose another image</button>
+          <div class="seg" id="repeat" role="radiogroup" aria-label="Repeat"><button data-v="once">Once</button><button data-v="tile">Repeat</button><button data-v="mirror">Mirror repeat</button></div>
+          <button id="place" class="wide">Place it on the model</button>
+        </div>
+      </section>
+
+      <section id="colorBox">
+        <div class="row"><h2>Color</h2><label class="chk"><input type="checkbox" id="paint"> Color this model</label></div>
+        <div id="inks">
+          <div class="inks"><label><input type="color" id="cBase"><span>Model</span></label><label><input type="color" id="cHigh"><span>This texture</span></label><label id="lowBox"><input type="color" id="cLow"><span>Low parts</span></label></div>
+          <label class="chk" id="twoBox"><input type="checkbox" id="two"> Give the low parts their own color</label>
+          <div class="ctl" id="levelBox" data-k="level" data-label="Low up to" data-unit="%" data-min="0.05" data-max="0.95" data-pct="1"></div>
+          <button id="match">Use this pattern's colors</button>
+          <p class="note" id="inkNote"></p>
+        </div>
+      </section>
+
+      <section id="sliders">
+        <h2>Shape</h2>
+        <div class="seg" id="mode" role="radiogroup" aria-label="Direction"><button data-v="raise" title="Adds material. The part gets bigger.">Raise</button><button data-v="cut" title="Removes material. The part keeps its outer size.">Cut in</button><button data-v="both" title="Half out, half in">Both</button></div>
+        <div class="ctl" data-k="size" data-label="Size" data-unit="mm" data-min="0.4" data-max="60" data-log="1"></div>
+        <div class="ctl" data-k="depth" data-label="Depth" data-unit="mm" data-min="0.05" data-max="5" data-log="1"></div>
+        <div class="ctl" data-k="angle" data-label="Angle" data-unit="°" data-min="-180" data-max="180" data-step="1"></div>
+        <div class="chips" id="turns"><button data-by="180" title="Point the pattern the other way (T)">Flip 180°</button><button data-by="-90">Turn right 90°</button><button data-by="90">Turn left 90°</button></div>
+        <div class="ctl" data-k="soft" data-label="Softness" data-unit="%" data-min="0" data-max="1" data-pct="1"></div>
+        <label class="chk"><input type="checkbox" id="invert"> Swap high and low</label>
+      </section>
+
+      <details id="fit">
+        <summary>Fit and edges</summary>
+        <label class="line">Wrap <select id="wrap"><option value="auto">Follow each face</option><option value="around">Around an axis</option><option value="flat">Straight through</option><option value="box">From all sides, blended</option></select></label>
+        <label class="line" id="axisLine">Axis <select id="axis"><option value="auto">Automatic</option><option value="x">X</option><option value="y">Y</option><option value="z">Z</option></select></label>
+        <div class="ctl" data-k="dx" data-label="Slide across" data-unit="mm" data-min="-30" data-max="30" data-step="0.1"></div>
+        <div class="ctl" data-k="dy" data-label="Slide up" data-unit="mm" data-min="-30" data-max="30" data-step="0.1"></div>
+        <div class="ctl" data-k="border" data-label="Smooth border" data-unit="mm" data-min="0" data-max="6" data-step="0.1"></div>
+        <label class="chk"><input type="checkbox" id="edges"> Keep sharp corners clean</label>
+        <label class="chk"><input type="checkbox" id="undersides"> Leave steep undersides smooth</label>
+        <div class="ctl" data-g="angleTol" data-label="Face picking angle" data-unit="°" data-min="1" data-max="80" data-step="1"></div>
+        <p class="note">A click picks everything up to a corner sharper than this.</p>
+      </details>
+
+      <details id="modelBox">
+        <summary>Model size and turn</summary>
+        <div class="chips"><button data-turn="x">Turn on X</button><button data-turn="y">Turn on Y</button><button data-turn="z">Turn on Z</button></div>
+        <label class="line">File units <select id="units"><option value="1">Millimetres</option><option value="10">Centimetres</option><option value="25.4">Inches</option><option value="1000">Metres</option></select></label>
+        <p class="note">The saved file keeps its original position, so it lines up with your CAD model unless you turn or rescale it here.</p>
+      </details>
+
+      <details id="presetBox">
+        <summary>My presets</summary>
+        <form id="saveP"><input id="pname" type="text" maxlength="40" placeholder="Name these settings" aria-label="Preset name" autocomplete="off"><button>Save preset</button></form>
+        <div id="presets"></div>
+        <p class="note">Kept in this browser.</p>
+      </details>
+
+      <section id="checks" aria-live="polite"><h2>Print check</h2>
+        <label class="line">Nozzle <select id="nozzle"><option>0.2</option><option>0.25</option><option selected>0.4</option><option>0.6</option><option>0.8</option></select></label>
+        <ul id="issues"></ul></section>
+    </div>
+    <footer>
+      <div class="seg" id="quality" role="radiogroup" aria-label="Detail"><button data-v="0.6">Draft</button><button data-v="0.4">Standard</button><button data-v="0.25">Fine</button><button data-v="0.15">Ultra</button></div>
+      <div class="row"><select id="format" aria-label="File type"><option value="stl">STL</option><option value="3mf">3MF</option><option value="obj">OBJ (zip)</option></select><button id="export" class="solid">Save model</button></div>
+      <p id="est"></p>
+    </footer>
+  </aside>
+</main>
+<script src="patterns.js"></script>
+<script>setTimeout(() => { const h = document.getElementById('hint'); if (!window.TP && h.textContent.startsWith('Starting')) h.textContent = 'The 3D library did not load. Check your connection, then reload the page.'; }, 20000);</script>
+<script type="module" src="app.js"></script>
+</body>
+</html>

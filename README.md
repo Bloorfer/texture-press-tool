@@ -1,2 +1,39 @@
-# texture-press
-A tool for adding textures and color to 3d models
+# Texture Press
+
+A tool for adding textures and color to 3D models. Open an STL, OBJ or 3MF file, choose where the texture goes, and save a new file ready for your slicer.
+
+![Texture Press with a creature head: orange skin, green scales and yellow eyes](docs/screenshot.png)
+
+## Download
+
+**[Download Texture-Press.html](https://github.com/Bloorfer/texture-press/releases/latest/download/Texture-Press.html)** (about 1 MB). This link always gives you the newest version.
+
+Double-click the file to open it in your browser. There is nothing to install, it works without internet, and your models never leave your computer. It has been tested in Chrome's engine; other browsers may work too.
+
+To update, download it again and replace the old file. The version number is at the bottom of the panel on the right.
+
+## What it does
+
+- **Patterns:** knurls, hex, leather, wood, bark, scales, brick, carbon fiber, crystals and more. Natural ones can be shuffled so no two parts match.
+- **Your own image or text**, on one line or several.
+- **Choose where it goes:** click faces, paint with a brush, or split a smooth model into parts.
+- **Color:** one color for the model and one for each texture, saved in 3MF files for multicolor printing.
+- **Print check:** warns about detail too fine for your nozzle, thin walls and more.
+
+## Tips
+
+- Drag to turn the model and scroll to zoom. Press Ctrl+Z to undo.
+- If a click selects nearly the whole model, use **Split** to divide it into parts.
+- If the pattern points the wrong way, use **Flip 180°** under Shape.
+- STL files cannot hold color. Save as 3MF, and set up your filaments in the slicer before opening the file.
+- For Fusion 360 and other CAD programs, export an STL or 3MF first.
+
+## Something wrong?
+
+[Open an issue](https://github.com/Bloorfer/texture-press/issues) and say what you did, what happened, and which browser and slicer you use.
+
+## For developers
+
+The source is in `src/`, as plain JavaScript. `npm install` and `npm run build` pack it into `Texture-Press.html`; `npm test` runs the checks (see `tests/run.sh` for what they need). `desktop/` holds an early Electron wrapper that is not released yet.
+
+It includes work by others, listed in [THIRD-PARTY.md](THIRD-PARTY.md).
