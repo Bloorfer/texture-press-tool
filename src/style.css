@@ -147,3 +147,5 @@ form input{flex:1}
 }
 @media(pointer:coarse){button,select{min-height:44px}.seg button,.chips button{min-height:42px}input[type=range]{height:44px}input[type=range]::-webkit-slider-thumb{width:24px;height:24px;margin-top:-9.5px}}
 @media(prefers-reduced-motion:reduce){#busy i{animation:none}}
+
+.sizes[hidden]{display:none}#bedSizes{grid-template-columns:repeat(3,minmax(0,1fr))}.note.over{color:var(--warn);font-weight:600}

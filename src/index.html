@@ -33,6 +33,7 @@
       <span class="bar"></span>
       <button id="mAdd" aria-pressed="true" title="Add faces to this texture">Add</button>
       <button id="mSub" aria-pressed="false" title="Take faces away (or hold Shift)">Remove</button>
+      <button id="cutPen" aria-pressed="false" hidden title="Draw one cut (D, or hold Shift and drag)"><svg viewBox="0 0 24 24"><path d="M4 20 20 4M4 20l5-1M4 20l1-5" /></svg>Draw a cut</button>
       <label id="brushSize" hidden>Brush <input id="brush" type="range" min="0" max="100" value="40" aria-label="Brush size"></label>
     </div>
     <div id="views" role="toolbar" aria-label="View">
@@ -133,6 +134,9 @@
         <summary>Model size and turn</summary>
         <div class="sizes" id="sizes"></div>
         <p class="note">All sides change together. Texture, joint gaps and wall limits keep their real size.</p>
+        <label class="line">Printer bed <select id="bedPick"><option value="220,220,250">Ender 3, Artillery Genius: 220 × 220 × 250</option><option value="220,220,220">Flashforge AD5X: 220 × 220 × 220</option><option value="350,350,400">Ender 5 Plus: 350 × 350 × 400</option><option value="256,256,256">Bambu P1, X1, A1: 256 × 256 × 256</option><option value="180,180,180">Bambu A1 mini: 180 × 180 × 180</option><option value="250,210,220">Prusa MK4: 250 × 210 × 220</option><option value="">My own size</option></select></label>
+        <div class="sizes" id="bedSizes"></div>
+        <p class="note" id="bedNote"></p>
         <div class="chips"><button data-turn="x">Turn on X</button><button data-turn="y">Turn on Y</button><button data-turn="z">Turn on Z</button></div>
         <label class="line">File units <select id="units"><option value="1">Millimetres</option><option value="10">Centimetres</option><option value="25.4">Inches</option><option value="1000">Metres</option></select></label>
         <p class="note">The saved file keeps its original position, so it lines up with your CAD model unless you turn or rescale it here.</p>

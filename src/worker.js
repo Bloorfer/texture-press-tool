@@ -47,7 +47,7 @@ function sendModel(extra) {
   post({ type: 'model', ...extra, pos, region: m.region.slice(), normal: m.N.slice(), area: Float32Array.from(m.A), regions: m.regions.map(r => ({ kind: r.kind, area: r.area, n: r.n, c: r.c, closed: !!r.closed })), box: m.box, volume: m.volume, open: m.open, tangled: m.tangled, notes: base ? base.notes : m.notes, nt: m.nt, whole: base && base.box, src: m.src, body: m.body, bodies: m.bodies, report: m.report, repaired: m.repaired });
 }
 let base = null; // the model before any cuts; every change to a cut starts again from here
-const make = (P, T, a) => { pick = plan = null; model = base = C.segment(C.makeModel(P, T), a); };
+const make = (P, T, a) => { Joints.forget(); /* turning and scaling change P in place */ pick = plan = null; model = base = C.segment(C.makeModel(P, T), a); };
 async function recut(cuts, a) {
   pick = plan = null; if (!cuts || !cuts.length) { model = C.segment(base, a); return; }
   try { await Joints.ready(); } catch (e) { console.warn(e); throw new Error('Cutting could not start in this view. Use the downloaded Texture-Press.html in your browser instead.'); }

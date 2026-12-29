@@ -31,7 +31,7 @@ To update, download it again and replace the old file. The version number is at 
 
 ## Making a flexi
 
-1. Press **Cut** and drag a line across the model where it should bend. Choose **Painted line** to draw the seam freehand. Repeat for each joint.
+1. Press **Cut**, then hold **Shift** and drag a line across the model where it should bend. Or press **Draw a cut** first. A plain drag only turns the model. Choose **Painted line** to draw the seam freehand. Repeat for each joint.
 2. Use **Try it** to see how it moves, and read the notes under it. Click a number to change just that joint.
 3. Print it flat, without supports.
 
@@ -39,7 +39,7 @@ Hinges bend side to side; rings move in every direction and fit smaller models. 
 
 With **Rings**, choose **Rounded** faces to hide the rings: one side is domed and the other cups over it. **Turn around** swaps the sides, and a smaller **Bend** gives a narrower seam.
 
-If the model is too small for a joint, make it bigger under **Model size and turn**.
+If the model is too small for a joint, make it bigger under **Model size and turn**. Choose your **Printer bed** there too, to see the model at its real size on it.
 
 ## Something wrong?
 
