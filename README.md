@@ -35,7 +35,7 @@ To update, download it again and replace the old file. The version number is at 
 2. Use **Try it** to see how it moves, and read the notes under it. Click a number to change just that joint.
 3. Print it flat, without supports.
 
-Joints bend side to side, so the model has to lie on the bed. The gap follows the **Nozzle** setting. Printers differ, so first print the **Joint gap test** from the Samples list: it has four joints, each with a wider gap, numbered by the notches to their right. Use the smallest gap that moves freely.
+Hinges bend side to side; rings move in every direction and fit smaller models. Both print best with the model lying flat on the bed. The gap follows the **Nozzle** setting. Printers differ, so first print the **Joint gap test** from the Samples list: it has four joints, each with a wider gap, numbered by the notches to their right. Use the smallest gap that moves freely.
 
 ## Something wrong?
 

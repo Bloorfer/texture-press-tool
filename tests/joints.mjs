@@ -2,7 +2,7 @@
 import fs from 'fs';for(const f of['io','core','solid','joints'])await import('../src/'+f+'.js');const{TexCore:C,Joints:J,MeshIO:IO}=globalThis,D=new URL('./out/',import.meta.url).pathname;let bad=0;const ok=(c,m)=>{console.log(c?'  ok  ':'  FAIL',m);if(!c)bad++};
 const cut=(p,n,kind,o={})=>({p,n,kind,gap:.45,size:.5,bend:25,flip:false,...o});
 const bar=(l,w,h)=>{const s=C.weld(C.samples.box());const b=C.bounds(s.P);const P=Float64Array.from(s.P,(v,i)=>((v-(b.lo[i%3]+b.hi[i%3])/2)/b.size[i%3]+(i%3===2?.5:0))*[l,w,h][i%3]);return{P,T:s.T}};
-const run=async(name,m,cuts,want,noz=.4)=>{const t=Date.now(),r=await J.apply(m.P,m.T,cuts,noz),k=C.check(r.T,r.P.length/3);console.log(name,r.bodies,'bodies',r.T.length/3,'tris',Date.now()-t,'ms');for(const q of r.report)console.log('    ',JSON.stringify({...q,pivot:undefined,a:undefined,b:undefined,axis:undefined}));ok(!k.open&&!k.tangled,'closed');ok(r.bodies===want,'bodies '+r.bodies+' of '+want);return r};
+const run=async(name,m,cuts,want,noz=.4)=>{const t=Date.now(),r=await J.apply(m.P,m.T,cuts,noz),k=C.check(r.T,r.P.length/3);console.log(name,r.bodies,'bodies',r.T.length/3,'tris',Date.now()-t,'ms');for(const q of r.report)console.log('    ',JSON.stringify({...q,pivot:undefined,a:undefined,b:undefined,axis:undefined}));ok(!k.open&&!k.tangled,'closed');if(want>=0)ok(r.bodies===want,'bodies '+r.bodies+' of '+want);return r};
 const good=(r,g)=>{for(const q of r.report){ok(q.ok&&!q.loose.length,'held in every direction');ok(q.bend>=16,'bends '+q.bend);ok(q.real>g*.85&&q.real<=g*1.05,'gap '+q.real+' of '+g);ok(q.A>=0&&q.B>=0&&q.A!==q.B,'parts '+q.A+' '+q.B)}};
 export{run,good,cut,bar,J,C,IO,D,ok};
 if(process.argv[1]===new URL(import.meta.url).pathname){

@@ -224,7 +224,7 @@ let down = null, painting = false, dabbed = null;
 canvas.addEventListener('pointerdown', e => {
   if (e.button) return; const h = hit(e.clientX, e.clientY); down = { x: e.clientX, y: e.clientY, moved: false, h };
   if (tool === 'cut' && h && moved) setMove(0);
-  const near = tool === 'cut' && !h && e.button === 0 && [30, 60].some(d => [0, 1, 2, 3, 4, 5, 6, 7].some(a => hit(e.clientX + d * Math.cos(a * 0.7854), e.clientY + d * Math.sin(a * 0.7854)))); // a cut may start just beside the model
+  const near = tool === 'cut' && !h && e.button === 0 && [30, 60, 100].some(d => [0, 1, 2, 3, 4, 5, 6, 7].some(a => hit(e.clientX + d * Math.cos(a * 0.7854), e.clientY + d * Math.sin(a * 0.7854)))); // a cut may start just beside the model
   if ((near || (tool === 'cut' && h) || (tool === 'split' && how === 'line' && h)) && e.isPrimary) { line = { h, x: e.clientX, y: e.clientY }; orbit.enabled = false; canvas.setPointerCapture(e.pointerId); }
   if (tool === 'brush' && h && e.isPrimary) { painting = true; dabbed = []; orbit.enabled = false; canvas.setPointerCapture(e.pointerId); dab(h, e.shiftKey); }
 }, true);
@@ -482,7 +482,7 @@ ctls.push(() => { const z = zone(), flat = z.src.id === 'plain', art = z.src.kin
 
 /* ---------- cutting into parts, and joints ---------- */
 var recut = null, nextCuts = null, picked = -1, moved = 0, rest = null; // recut: a cut being worked out. picked: the cut being changed, -1 = all of them
-const ABOUT = { hinge: 'A pin inside a ring. Bends side to side and prints in one piece.', rings: 'Two loops through each other. Moves loosely, like a chain, and leaves a wider gap.', pins: 'Makes two parts with matching holes, plus loose pins to glue in.', plain: 'Makes two parts with flat faces to glue.' };
+const ABOUT = { hinge: 'A pin inside a ring. Bends side to side and prints in one piece.', rings: 'Two round rings through each other. Moves in every direction, like a chain, and fits smaller models than a hinge.', pins: 'Makes two parts with matching holes, plus loose pins to glue in.', plain: 'Makes two parts with flat faces to glue.' };
 const isJoint = c => c.kind === 'hinge' || c.kind === 'rings', autoGap = n => max(0.3, round(n * 1.1 * 20) / 20);
 const cutHint = () => S.cuts.length ? 'Drag across the model to add another. Drag farther away to turn.' : 'Drag a line across the model where it should part. Drag farther away to turn.';
 const wish = () => ({ kind: 'hinge', gap: 0, size: 0.5, bend: 25, ...prefs.cut }), current = () => S.cuts[picked] || S.cuts[S.cuts.length - 1] || wish();
@@ -523,11 +523,12 @@ function cutNotes(brief) { // -> [warn, text]
   if (!model || !S.cuts.length || recut) return []; const rep = model.report || [], out = [], many = S.cuts.length > 1; let fine = 0;
   if (model.repaired && !brief) out.push([0, 'The file had holes or shared edges. They were closed before cutting.']);
   rep.forEach((r, i) => { const c = S.cuts[i], who = many ? (isJoint(c) ? 'Joint ' : 'Cut ') + (i + 1) + ': ' : '', say = t => out.push([1, who + (who ? t : t[0].toUpperCase() + t.slice(1))]); if (!c) return;
-    if (!r.ok) return say(r.why === 'small' ? `too thin here${r.need ? `. A ${c.kind === 'rings' ? 'pair of rings' : 'hinge'} needs about ${fmt(r.need[0])} mm across and ${fmt(r.need[1])} mm tall${r.have ? `, and this spot is ${fmt(r.have[0])} by ${fmt(r.have[1])} mm at most` : ''}` : ''}. Move it, or use a smaller gap.` : WHY[r.why] || WHY.broken);
+    if (!r.ok) return say(r.why === 'small' ? `too thin here${r.need ? `. A ${c.kind === 'rings' ? 'pair of rings' : 'hinge'} needs about ${fmt(r.need[0])} mm across and ${fmt(r.need[1])} mm tall${r.have ? `, and this spot is ${fmt(r.have[0])} by ${fmt(r.have[1])} mm at most` : ''}` : ''}. ${c.kind === 'hinge' ? 'Move it, or try Rings, which fit smaller spots.' : 'Move it, or make the model bigger.'}` : WHY[r.why] || WHY.broken);
     let bad = false; const warn = t => { bad = true; say(t); };
     if (r.loose?.length) warn(`the parts could slip apart ${r.loose[0] === 'along' ? 'when pulled' : r.loose[0]}. Try a larger size.`);
     if (r.bend !== undefined && r.bend < (c.kind === 'hinge' ? min(r.asked - 5, 40) : 8)) warn(`bends only about ${r.bend}° each way before it touches.`);
     if (r.gap && isJoint(c) && r.gap < (c.noz || 0.4) * 0.7) { if (doc.sample !== 'gaptest') warn(`a ${fmt(r.gap)} mm gap may fuse with a ${c.noz} mm nozzle.`); }
+    if (c.kind === 'rings' && r.dims?.bar < 1.2) warn(`the rings are only ${fmt(r.dims.bar)} mm thick here, so they may snap. A larger model or joint size makes them stronger.`);
     if (r.close) warn('very close to its neighbor. Space them out so both stay strong.');
     if (r.lift > 0.6 && isJoint(c)) warn(`the model is ${fmt(r.lift)} mm above the bed here, so it needs support underneath.`);
     if (r.warn === 'thinpin') warn('too small for pins, so it is a plain cut.'); if (!bad) fine++; });
