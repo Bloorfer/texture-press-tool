@@ -41,6 +41,14 @@ With **Rings**, choose **Rounded** faces to hide the rings: one side is domed an
 
 If the model is too small for a joint, make it bigger under **Model size and turn**. Choose your **Printer bed** there too, to see the model at its real size on it.
 
+## Adding threads
+
+1. Press **Thread**, pick **Hole** or **Post** and a size, then click the model where it should go. A drag only turns the model.
+2. To thread a round hole or peg the model already has, choose **Existing** and click inside it. The size is matched for you.
+3. Tick **Add a bolt that fits** (or a nut) to print the matching part too.
+
+Print the **Thread fit test** from the Samples list first, and use the smallest gap that turns freely. Threads print best standing upright, at M6 or larger with a 0.4 mm nozzle. To make a model in two halves that screw together, use **Cut** and choose **Screw**.
+
 ## Something wrong?
 
 [Open an issue](https://github.com/Bloorfer/texture-press/issues) and say what you did, what happened, and which browser and slicer you use.

@@ -635,6 +635,7 @@ const samples = {
   box: () => extrude(rrect(70, 46, 6), 26, 1.2),
   vase: () => { const o = [], i = [], N = 60; for (let k = 0; k <= N; k++) { const t = k / N, r = 20 + 9 * sin(t * PI * 1.15 + 0.25) - 5 * t + 5 * max(0, t - 0.8) ** 1.5 * 6; o.push([r, t * 90]); if (t > 0.03) i.push([r - 2.4, t * 90]); } return lathe([[0, 0], ...o, ...i.reverse(), [0, i[i.length - 1][1]]], 144); },
   ball: () => { const o = []; for (let k = 0; k <= 48; k++) { const a = k / 48 * PI; o.push([k && k < 48 ? 22 * sin(a) : 0, 22 - 22 * cos(a)]); } return lathe(o, 96); },
+  threadtest: () => samples.gaptest(),
   gaptest: () => { const nick = x => [-1.2, -0.05, 1.2].map((d, i) => [x + d, i === 1 ? -6.4 : -8]), xs = [-24, -1.7, 1.7, 20.6, 24, 27.4, 41.5, 44.9, 48.3, 51.7]; return extrude([[-55, -8], ...xs.flatMap(nick), [55, -8], [55, 8], [-55, 8]], 9, 0); }, // 1 to 4 notches to the right of each joint
   tile: () => extrude(rrect(60, 60, 0.01, 1).filter((_, i) => i % 2 === 0), 5),
 };

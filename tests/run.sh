@@ -22,6 +22,9 @@ cut.cjs paint
 cut.cjs grow
 cut.cjs turn
 cut.cjs bed
+thread.cjs new
+thread.cjs there
+thread.cjs screw
 nowasm.cjs
 split.cjs head
 split.cjs line
@@ -43,5 +46,6 @@ lizard.mjs
 whale.mjs
 curved.mjs
 loop.mjs
+thread.mjs
 LIST
 [ ! -e out/failed ] && echo "ALL PASS"
