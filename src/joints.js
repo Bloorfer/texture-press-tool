@@ -1,5 +1,6 @@
 /* Cutting a model into parts and putting joints between them. Needs loadSolid() from solid.js for the solid geometry.
-   A cut: { p: [x,y,z] a point on it, n: [x,y,z] its direction, kind: 'hinge' | 'rings' | 'pins' | 'plain', gap, size, bend, flip }
+   A cut: { p: [x,y,z] a point on it, n: [x,y,z] its direction, kind: 'hinge' | 'rings' | 'pins' | 'plain', gap, size, bend, flip,
+   face: 'flat' | 'dome' (rings only), path: points of a painted line, dir: the direction it was painted from }
    Everything is worked out in the cut's own frame: x runs across the cut, z is up (for joints), and part B is on the low side. */
 (function (root) {
 'use strict';
@@ -60,6 +61,18 @@ function frameOf(c) {
   const o = joint ? [c.p[0], c.p[1], 0] : c.p, M = [...x, 0, ...y, 0, ...z, 0, ...o, 1];
   return { x, y, z, o, steep, M, out: q => [0, 1, 2].map(i => o[i] + x[i] * q[0] + y[i] * q[1] + z[i] * q[2]), in: q => { const d = [0, 1, 2].map(i => q[i] - o[i]); return [dot(d, x), dot(d, y), dot(d, z)]; } };
 }
+function curveOf(c, F) { // a painted line -> how far the cut moves along x at (y, z). The line is carried straight through the model in the direction it was seen from
+  if (!c.path || c.path.length < 3 || !c.dir) return null; let d = [dot(c.dir, F.y), dot(c.dir, F.z)]; const l = hypot(...d); if (l < 0.2) return null; d = d.map(v => v / l); const e = [d[1], -d[0]];
+  const pts = c.path.map(F.in).map(q => [q[1] * e[0] + q[2] * e[1], q[0]]), lo = min(...pts.map(q => q[0])), hi = max(...pts.map(q => q[0])), n = 40, step = (hi - lo) / n; if (!(step > 1e-3)) return null;
+  let v = Array.from({ length: n + 1 }, () => []); for (let i = 0; i + 1 < pts.length || i === 0; i++) { const a = pts[i], b = pts[min(i + 1, pts.length - 1)]; for (let j = 0; j < 8; j++) { const t = j / 8, u = a[0] + (b[0] - a[0]) * t; v[clamp(Math.round((u - lo) / step), 0, n)].push(a[1] + (b[1] - a[1]) * t); } }
+  v = v.map(q => q.length ? q.reduce((a, b) => a + b, 0) / q.length : null); for (let i = 0; i <= n; i++) if (v[i] === null) { let a = i, b = i; while (a >= 0 && v[a] === null) a--; while (b <= n && v[b] === null) b++; v[i] = a < 0 ? v[b] : b > n ? v[a] : v[a] + (v[b] - v[a]) * (i - a) / (b - a); }
+  for (let k = 0; k < 4; k++) v = v.map((x, i) => (v[max(0, i - 1)] + 2 * x + v[min(n, i + 1)]) / 4); // a hand is never quite steady
+  const steep = 1.4 * step, mid = n >> 1; for (let i = mid + 1; i <= n; i++) v[i] = clamp(v[i], v[i - 1] - steep, v[i - 1] + steep); for (let i = mid - 1; i >= 0; i--) v[i] = clamp(v[i], v[i + 1] - steep, v[i + 1] + steep);
+  if (max(...v) - min(...v) < 0.1) return null;
+  const f = (y, z) => { const u = clamp((y * e[0] + z * e[1] - lo) / step, 0, n), i = min(n - 1, floor(u)); return v[i] + (v[i + 1] - v[i]) * (u - i); }; f.most = max(...v.map(abs)); f.span = max(...v) - min(...v); f.len = max(0.5, (hi - lo) / 40); return f;
+}
+const follow = (m, f, len) => k(k(m.refineToLength(len)).warp(v => { v[0] += f(v[1], v[2]); }));
+const around = (f, far, flat) => { const f0 = f.at; return (y, z) => { const t = clamp((far(y, z) - flat) / (flat * 0.6 + 0.5), 0, 1); return f0 + (f(y, z) - f0) * t * t * (3 - 2 * t); }; }; // straight beside the joint itself, following the line farther out
 const inverse = f => { const o = f.o; return [f.y[0], f.z[0], f.x[0], 0, f.y[1], f.z[1], f.x[1], 0, f.y[2], f.z[2], f.x[2], 0, -dot(o, f.y), -dot(o, f.z), -dot(o, f.x), 1]; }; // world -> (y, z, x), so a level slice is a slice across the cut
 const nearSeg = (q, a, b) => { const d = [b[0] - a[0], b[1] - a[1]], l = d[0] * d[0] + d[1] * d[1], t = l ? clamp(((q[0] - a[0]) * d[0] + (q[1] - a[1]) * d[1]) / l, 0, 1) : 0; return hypot(q[0] - a[0] - t * d[0], q[1] - a[1] - t * d[1]); };
 const rim = (S, q) => { let d = 1e9; for (const l of S.toPolygons()) for (let i = 0; i < l.length; i++) d = min(d, nearSeg(q, l[i], l[(i + 1) % l.length])); return d; };
@@ -98,46 +111,60 @@ const hinge = sturdy((I, c, noz, small) => {
   const inner = k(disc(R, y)), outer = k(disc(R + g, y)), behind = poly([[-d, y], [-d - far * t, y + far], [-d - far * t - 3 * R - 1, y + far], [-d - far * t - 3 * R - 1, y - far], [-d - far * t, y - far]]);
   const neck = sqrt(R * R - d * d) + g, turn = [-1, -0.5, 0.5, 1].map(q => k(k(k(W.CrossSection.square([d + 1, 2 * neck])).translate([-d - 1, -neck])).rotate(q * c.bend))), swing = k(k(W.CrossSection.union(turn)).translate([0, y])), mouth = k(swing.intersect(poly([[-d - 0.5, y - far], [R, y - far], [R, y + far], [-d - 0.5, y + far]]))); // room for the neck to swing
   const low = k(k(k(k(gapFace.add(outer)).add(mouth)).subtract(inner)).subtract(behind)), over = k(k(k(gapFace.add(outer)).add(mouth)).subtract(behind));
-  const e = g * 0.42, rc = r0 + cone; // the pin is an hourglass: every slope is 45 degrees, so it prints without support
+  const f0 = I.f ? I.f(y, (lo + top) / 2) : 0, e = g * 0.42, rc = r0 + cone; // the pin is an hourglass: every slope is 45 degrees, so it prints without support
   const pin = spin([[0, z0 - 1], [rc, z0 - 1], [rc, lo], [r0, lo + cone], [r0, top - cone], [rc, top], [rc, top + g + 0.01], [0, top + g + 0.01]], y);
   const bore = spin([[0, z0 - 1], [rc + g, z0 - 1], [rc + g, lo + e], [r0 + g, lo + cone + e], [r0 + g, top - cone - e], [rc + g, top - e], [rc + g, top + 0.005], [0, top + 0.005]], y);
-  const off = k(k(W.Manifold.union([slab(low, z0, top + 0.005), slab(over, top, top + g), slab(gapFace, top + g - 0.005, z1), bore])).subtract(pin));
-  return { off, on: null, a: [0, y, (lo + top) / 2], b: [-(r0 + g + R) / 2, y, (lo + top) / 2], pivot: [0, y, lo], reach: d + far * t + 1, R: R + g, dims: { ring: 2 * R, pin: 2 * r0 }, floor: lo };
+  let off = k(k(W.Manifold.union([slab(low, z0, top + 0.005), slab(over, top, top + g), slab(gapFace, top + g - 0.005, z1), bore])).subtract(pin));
+  if (I.f) off = follow(off, around(Object.assign((a, b) => I.f(a, b), { at: f0 }), a => abs(a - y), R + g + 1), I.f.len * 1.5);
+  return { off, on: null, a: [f0, y, (lo + top) / 2], b: [f0 - (r0 + g + R) / 2, y, (lo + top) / 2], pivot: [f0, y, lo], reach: d + far * t + 1, R: R + g, dims: { ring: 2 * R, pin: 2 * r0 }, floor: lo };
 });
 function rings(I, c, noz, solid, F) { // two round rings, each in a plane tilted 45 degrees so that it prints without support. They are carved out of the model, so nothing can stick out of it
   const g = c.gap, polys = I.sec.toPolygons(), B = I.all.bounds(), S = I.sec.isEmpty() ? null : I.sec.bounds(); if (!S) return null;
   const w = S.max[0] - S.min[0], room = min(w, S.max[1] - S.min[1]), least = max(0.6, noz * 1.5), most = max(least, min(5, room * 0.2)), want = least + (most - least) * c.size; // thickness of a ring
   const shape = b => { const r = b / 2, Rm = 2.8 * r + g, V = Rm / Math.SQRT2 + r; return { b, r, Rm, V, clip: b * 0.3, at: Rm - r - g / 2, X: b + g / 2 + max(g, b * 0.35) }; }; // rings start one gap apart; X: from the middle to each cut face
-  const wall = X => box(-X, X, B.min[0] - I.pad, B.max[0] + I.pad, B.min[1] - I.pad, B.max[1] + I.pad), carve = q => {
-    const z = q.z, ring = side => k(k(k(W.Manifold.revolve([Array.from({ length: 24 }, (_, i) => [q.Rm + q.r * Math.cos(i / 12 * PI), q.r * Math.sin(i / 12 * PI)])], 56)).rotate([side * 45, 0, 0])).translate([side * q.at, q.y, z]));
-    const slab = wall(q.X), both = k(W.Manifold.union([ring(1), ring(-1)])), seen = k(k(both.intersect(slab)).trimByPlane([0, 0, 1], q.lo)), whole = k(k(seen.transform(F.M)).intersect(solid)).volume() / seen.volume(); // is all of it inside the model?
-    return whole > 0.97 ? { off: k(slab.subtract(both)), z } : null; };
+  const latOf = p => [B.min[0] - p, B.max[0] + p, B.min[1] - p, B.max[1] + p], lat = latOf(I.pad), wall = X => box(-X, X, ...(I.f ? latOf(I.pad + I.grow(-X - I.f.most, X + I.f.most)) : lat));
+  const reachOf = (S, q) => { let d = 0; for (const l of S.toPolygons()) for (const v of l) d = max(d, hypot(v[0] - q.y, v[1] - q.z)); return d; };
+  const dome = q => { // part B ends in a ball-shaped dome and part A in a cup over it, so that the rings sit inside
+    const r0 = reachOf(I.all, q), t = clamp(c.bend, 5, 45) * DEG * 0.75, wide = []; for (let i = 0; i <= 14; i++) { const x = q.X - (q.X + 1.4 * r0) * i / 14, S = I.at(x); wide.push([x, S ? reachOf(S, q) : 0]); }
+    if (I.f) { const m = I.f.span * 0.6, raw = wide.map(q => [...q]); wide.forEach(q => { for (const [x, w] of raw) if (abs(x - q[0]) <= m) q[1] = max(q[1], w); }); } // a painted line shifts the seam back and forth
+    let Rb = max(r0 * I.dome, I.lift > 0.6 ? 0 : (B.max[1] - q.z) / 0.75), s, cx, end; // the dome has to come out through the skin before the body gets wider than the dome is
+    for (;; Rb *= 1.06) { if (Rb > 3.2 * r0) return null; s = clamp(t * (Rb - q.X) / (1 - t), g + 0.3, 2 * q.X); cx = q.X - Rb - s; const e = wide.find(([x, w]) => x < q.X - s && x > cx && sqrt(Rb * Rb - (x - cx) ** 2) >= w * 1.01 + 0.05); if (e) { end = e[0]; break; } } // s: the space between dome and cup
+    const ball = R => k(k(W.Manifold.sphere(R, 96)).translate([cx, q.y, q.z])), shell = k(k(ball(Rb + s).subtract(ball(Rb))).intersect(box(end, q.X, ...latOf(I.pad + I.grow(end - (I.f ? I.f.most : 0), q.X))))), Rp = q.V + g + 0.2;
+    const pocket = k(k(k(W.Manifold.cylinder(2 * q.X, Rp, Rp, 48)).rotate([0, 90, 0])).translate([-q.X, q.y, q.z]));
+    return { gap: k(shell.add(pocket)), flat: Rp, reach: q.X - end };
+  };
+  const carve = q => {
+    const z = q.z, f0 = I.f ? I.f(q.y, z) : 0, ring = side => k(k(k(W.Manifold.revolve([Array.from({ length: 24 }, (_, i) => [q.Rm + q.r * Math.cos(i / 12 * PI), q.r * Math.sin(i / 12 * PI)])], 56)).rotate([side * 45, 0, 0])).translate([side * q.at + f0, q.y, z]));
+    const both = k(W.Manifold.union([ring(1), ring(-1)])), seen = k(k(both.intersect(k(wall(q.X).translate([f0, 0, 0])))).trimByPlane([0, 0, 1], q.lo)), whole = k(k(seen.transform(F.M)).intersect(solid)).volume() / seen.volume(); // is all of it inside the model?
+    if (whole <= 0.97) return null; const D = I.dome ? dome(q) : { gap: wall(q.X), flat: q.V + 0.2, reach: 0 };
+    if (!D) return null; const gap = I.f ? follow(D.gap, around(Object.assign((a, b) => I.f(a, b), { at: f0 }), (a, b) => hypot(a - q.y, b - z), D.flat), I.f.len) : D.gap;
+    return { off: k(gap.subtract(both)), z, f0, reach: D.reach }; };
   for (let b = want; ; b = max(least, b * 0.88)) {
     const f = shape(b), spots = []; for (let i = 0; i <= 24; i++) { const y = S.min[0] + w * i / 24; let lo = -1e9, hi = 1e9, ok = true; for (let j = -4; j <= 4 && ok; j++) { const e = column(polys, y + j / 4 * f.V * 0.85); if (!e) ok = false; else { lo = max(lo, e[0]); hi = min(hi, e[1]); } } if (ok && hi - lo >= 2 * f.V - f.clip) spots.push({ ...f, y, lo, z: I.lift > 0.6 ? (lo + hi) / 2 : lo + f.V - f.clip, m: abs(i - 12) }); /* on the bed: standing on it. Held off the bed: in the middle */ }
-    spots.sort((p, q) => p.m - q.m); for (const q of spots.slice(0, 5)) { const got = carve(q); if (got) return { off: got.off, on: null, a: [-(q.r + g / 2), q.y, got.z], b: [q.r + g / 2, q.y, got.z], pivot: [0, q.y, got.z], reach: q.at + q.Rm + q.r, R: q.X, dims: { bar: b, open: 2 * (q.Rm - q.r) }, floor: q.lo, bare: [q.X, q.y, q.z, q.V + 0.01] }; }
+    spots.sort((p, q) => p.m - q.m); for (const q of spots.slice(0, 5)) { const got = carve(q); if (got) return { off: got.off, on: null, a: [got.f0 - q.r - g / 2, q.y, got.z], b: [got.f0 + q.r + g / 2, q.y, got.z], pivot: [got.f0, q.y, got.z], reach: max(q.at + q.Rm + q.r, got.reach), R: q.X, dims: { bar: b, open: 2 * (q.Rm - q.r) }, floor: q.lo, bare: [q.X, q.y, q.z, q.V + 0.01, got.f0] }; }
     if (b <= least + 1e-9) return { need: [2 * f.V, 2 * f.V - f.clip] };
   }
 }
-function plain(I, c) { const e = 0.01, B = I.all; const off = k(k(k(W.Manifold.extrude(k(B.offset(I.pad * 0.5, 'Round', 2, 16)), e)).translate([0, 0, -e / 2])).transform([0, 1, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 1])); return { off, on: null, reach: 0.5, R: 0, dims: {} }; }
+function plain(I, c) { const e = I.f ? 0.06 : 0.01, B = I.all; let off = k(k(k(W.Manifold.extrude(k(B.offset(I.pad * 0.5, 'Round', 2, 16)), e)).translate([0, 0, -e / 2])).transform([0, 1, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 1])); if (I.f) off = follow(off, I.f, I.f.len); return { off, on: null, reach: 0.5, R: 0, dims: {} }; }
 function deepest(S, n, skip = []) { // the middle of the widest part of an outline
   const b = S.bounds(), ps = []; for (let i = 0; i <= n; i++) for (let j = 0; j <= n; j++) ps.push([b.min[0] + (b.max[0] - b.min[0]) * i / n, b.min[1] + (b.max[1] - b.min[1]) * j / n]);
   const on = S.windingNumber(ps); let best = null; ps.forEach((q, i) => { if (!on[i]) return; let d = rim(S, q); const r = d; for (const s of skip) d = min(d, (hypot(q[0] - s.q[0], q[1] - s.q[1]) - s.r) * 0.6); if (!best || d > best.d) best = { q, d, r }; }); return best;
 }
 const pins = sturdy((I, c, noz, solid, F, small) => { // holes on both sides for loose pins, so both halves print flat on their cut faces
-  const cut = plain(I, c), firm = small ? max(0.8, noz * 2) : walls(noz).firm, slim = small ? 1 : 1.5, fit = max(0.1, c.gap * 0.5), first = deepest(I.all, 22); if (!first) return cut; const out = [], holes = [];
+  const cut = plain(I, c), firm = small ? max(0.8, noz * 2) : walls(noz).firm, slim = small ? 1 : 1.5, fit = max(0.1, c.gap * 0.5), first = deepest(I.all, 22); if (!first) return cut; const out = [], holes = [], spotsAt = [];
   const r = clamp(first.d * 0.28 * (0.6 + c.size * 0.8), slim, 5); if (first.d < r + firm) return { ...cut, warn: 'thinpin', need: [2 * (slim + firm), 2 * (slim + firm)] };
   const b = I.all.bounds(), cand = []; for (let i = 0; i <= 22; i++) for (let j = 0; j <= 22; j++) { const q = [b.min[0] + (b.max[0] - b.min[0]) * i / 22, b.min[1] + (b.max[1] - b.min[1]) * j / 22]; if (I.all.windingNumber([q])[0] && rim(I.all, q) >= r * 1.4 + firm) cand.push(q); }
   const far = p => cand.reduce((m, q) => hypot(q[0] - p[0], q[1] - p[1]) > hypot(m[0] - p[0], m[1] - p[1]) ? q : m, p), e = far(first.q), f = far(e), spots = hypot(e[0] - f[0], e[1] - f[1]) > r * 3.5 ? [{ q: e, r }, { q: f, r }] : [{ q: first.q, r }]; // a pair set well apart keeps the halves from turning
-  for (const s of [...spots, { q: first.q, r, spare: true }]) { if (s.spare && holes.length) break; const deep = [1, -1].map(d => { for (let l = min(r * 4, 14); l >= r; l *= 0.8) { const probe = k(k(k(k(W.Manifold.cylinder(l + firm, r + firm * 0.9, undefined, 16)).rotate([0, 90 * d, 0])).translate([0, s.q[0], s.q[1]])).transform(F.M)); if (probe.volume() - k(probe.intersect(solid)).volume() < probe.volume() * 0.01) return l; } return 0; }); if (min(...deep) <= 0) continue;
-    if (!out.length || spots.length > 1) holes.push(k(k(k(W.Manifold.cylinder(deep[0] + deep[1], r + fit, undefined, 40)).rotate([0, 90, 0])).translate([-deep[1], s.q[0], s.q[1]]))); out.push({ r, l: deep[0] + deep[1] - 0.6 }); }
+  for (const s of [...spots, { q: first.q, r, spare: true }]) { if (s.spare && holes.length) break; const deep = [1, -1].map(d => { for (let l = min(r * 4, 14); l >= r; l *= 0.8) { const probe = k(k(k(k(W.Manifold.cylinder(l + firm, r + firm * 0.9, undefined, 16)).rotate([0, 90 * d, 0])).translate([I.f ? I.f(...s.q) : 0, s.q[0], s.q[1]])).transform(F.M)); if (probe.volume() - k(probe.intersect(solid)).volume() < probe.volume() * 0.01) return l; } return 0; }); if (min(...deep) <= 0) continue;
+    if (!out.length || spots.length > 1) spotsAt.push(s), holes.push(k(k(k(W.Manifold.cylinder(deep[0] + deep[1], r + fit, undefined, 40)).rotate([0, 90, 0])).translate([(I.f ? I.f(...s.q) : 0) - deep[1], s.q[0], s.q[1]]))); out.push({ r, l: deep[0] + deep[1] - 0.6 }); }
   if (!holes.length) return { ...cut, warn: 'thinpin', need: [2 * (slim + firm), 2 * (slim + firm)] };
-  return { ...cut, off: k(W.Manifold.union([cut.off, ...holes])), loose: out, dims: { pin: 2 * r, holes: holes.length } };
+  return { ...cut, off: k(W.Manifold.union([cut.off, ...holes])), loose: out, spotsAt, dims: { pin: 2 * r, holes: holes.length } };
 });
 
 /* ---------- trying a joint out ---------- */
 function tryOut(solid, J, F, I, c) { // the two halves near the joint: can they come apart, and how far do they bend?
   return scope(() => {
-    const B = I.all.bounds(), m = I.pad, X = J.reach + J.R + 4, local = k(k(solid.transform(inverse(F))).transform([0, 1, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 1]));
+    const B = I.all.bounds(), m = I.pad, X = J.reach + J.R + 4 + (I.f ? I.f.most : 0), local = k(k(solid.transform(inverse(F))).transform([0, 1, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 1]));
     let part = k(k(local.intersect(box(-X, X, B.min[0] - m, B.max[0] + m, B.min[1] - m, B.max[1] + m))).subtract(J.off)); if (J.on) part = k(W.Manifold.union([part, ...J.on]));
     const bits = part.decompose().map(k).filter(q => q.volume() > 0.5), holds = (q, p) => k(q.intersect(box(p[0] - 0.05, p[0] + 0.05, p[1] - 0.05, p[1] + 0.05, p[2] - 0.05, p[2] + 0.05))).volume() > 1e-5;
     const A = bits.find(q => holds(q, J.a)), Bp = bits.find(q => holds(q, J.b)); if (!A || !Bp) return { broken: true }; if (A === Bp) return { fused: true };
@@ -165,25 +192,26 @@ async function apply(P, T, cuts, noz0) {
       const before = solid.decompose().map(k).filter(s => abs(s.volume()) > 0.5).length;
       const joint = c.kind === 'hinge' || c.kind === 'rings'; let sec = all;
       const b0 = all.bounds(), span = min(b0.max[0] - b0.min[0], b0.max[1] - b0.min[1]) * 0.2; if (joint) for (const x of c.kind === 'hinge' ? [-min(2.5, span), min(2.5, span)] : [-min(4, span), min(4, span)]) { const near = island(side, x, q); if (near) sec = k(sec.intersect(near)); } // only count on what is solid on both sides
-      let J = null, next = null; const S = all.bounds(), size = hypot(S.max[0] - S.min[0], S.max[1] - S.min[1]);
-      for (const pad of [0.6, size * 0.06 + 1, size * 0.15 + 2, size * 0.35 + 4]) { // a bulge just past the cut may need a wider one
-        const I = { all, sec, pad, lift: S.min[1] - box0.min[2] }; J = c.kind === 'hinge' ? hinge(I, c, noz) : c.kind === 'rings' ? rings(I, c, noz, solid, F) : c.kind === 'pins' ? pins(I, c, noz, solid, F) : plain(I, c);
-        if (!J || (J.need && !J.warn)) break;
-        next = k(solid.subtract(k(J.off.transform(F.M)))); if (J.on) next = k(W.Manifold.union([next, ...J.on.map(o => k(o.transform(F.M)))]));
-        const count = next.decompose().map(k).filter(s => abs(s.volume()) > 0.5).length; J.I = I; if (count > before) break; J.stuck = true; next = J.on || c.kind === 'hinge' ? next : null;
-        if (pad > size * 0.3) break; J.stuck = pad;
-      }
+      const S = all.bounds(), size = hypot(S.max[0] - S.min[0], S.max[1] - S.min[1]), f = curveOf(c, F), pieces = m => m.decompose().map(k).filter(s => abs(s.volume()) > 0.5).length;
+      const attempt = dome => { let J = null, next = null, parts = before; for (const pad of [0.6, size * 0.06 + 1, size * 0.15 + 2, size * 0.35 + 4]) { // a bulge just past the cut may need a wider one
+        const grow = (a, b) => { let d = 0; for (let i = 0; i <= 6; i++) { const Q = island(side, a + (b - a) * i / 6, q); if (!Q) continue; const s = Q.bounds(), e = max(S.min[0] - s.min[0], s.max[0] - S.max[0], S.min[1] - s.min[1], s.max[1] - S.max[1]); if (e < size * 0.3) d = max(d, e); } return d; }; // how much wider the body gets near the cut; a limb does not count
+        const I = { all, sec, grow, pad: pad + (f && c.kind !== 'rings' ? grow(-f.most - 2, f.most + 2) : 0), dome, f, at: x => island(side, x, q), lift: S.min[1] - box0.min[2] }; J = c.kind === 'hinge' ? hinge(I, c, noz) : c.kind === 'rings' ? rings(I, c, noz, solid, F) : c.kind === 'pins' ? pins(I, c, noz, solid, F) : plain(I, c);
+        if (!J || (J.need && !J.warn)) break; J.I = I;
+        next = k(solid.subtract(k(J.off.transform(F.M)))); parts = pieces(next); if (parts > before) break; }
+        return { J, next, parts, tried: joint && parts > before ? tryOut(solid, J, F, J.I, c) : null }; };
+      let got = null; for (const dome of c.kind === 'rings' && c.face === 'dome' ? f ? [1.35, 1.7, 2.3, 0] : [1.04, 1.3, 2, 0] : [0]) { got = attempt(dome); if (!dome) { R.flat = c.face === 'dome' && c.kind === 'rings'; break; } if (!got.J || (got.J.need && !got.J.warn)) break; const t = got.tried; if (t && got.parts === before + 1 && !t.broken && !t.fused && !t.loose.length && t.bend >= 12) break; } // the roundest dome that works, else flat. A painted line needs a shallower one: a dome that meets the skin edge-on would stretch every wiggle into a spike
+      const { J, next, parts, tried } = got;
       if (!J || (J.need && !J.warn)) { R.why = 'small'; R.need = J && J.need; R.have = [S.max[0] - S.min[0], S.max[1] - S.min[1]]; return; }
-      const parts = next ? next.decompose().map(k).filter(s => abs(s.volume()) > 0.5).length : before; if (parts <= before) { R.why = 'joined'; return; }
-      if (joint) { Object.assign(R, tryOut(solid, J, F, J.I, c)); if (R.broken || R.fused) { R.why = 'broken'; return; } }
-      R.ok = true; R.warn = J.warn; R.dims = J.dims; if (joint) { R.pivot = F.out(J.pivot); R.a = F.out(J.a); R.b = F.out(J.b); R.reach = J.reach; R.lift = S.min[1] - box0.min[2]; } else { const m = deepest(all, 14); const e = 0.03; R.pivot = F.out([0, ...m.q]); R.a = F.out([e, ...m.q]); R.b = F.out([-e, ...m.q]); if (J.loose) { R.a = R.b = null; const spot = solidSpot(next, F, all); if (spot) { R.a = spot[0]; R.b = spot[1]; } } }
+      if (parts <= before) { R.why = 'joined'; return; }
+      if (joint) { Object.assign(R, tried); if (R.broken || R.fused) { R.why = 'broken'; return; } }
+      R.ok = true; R.warn = J.warn; R.dims = J.dims; if (joint) { R.pivot = F.out(J.pivot); R.a = F.out(J.a); R.b = F.out(J.b); R.reach = J.reach; R.lift = S.min[1] - box0.min[2]; } else if (f) { const m = deepest(all, 18, J.spotsAt || []), x = f(...m.q); R.pivot = F.out([x, ...m.q]); R.a = F.out([x + 0.1, ...m.q]); R.b = F.out([x - 0.1, ...m.q]); } else { const m = deepest(all, 14); const e = 0.03; R.pivot = F.out([0, ...m.q]); R.a = F.out([e, ...m.q]); R.b = F.out([-e, ...m.q]); if (J.loose) { R.a = R.b = null; const spot = solidSpot(next, F, all); if (spot) { R.a = spot[0]; R.b = spot[1]; } } }
       if (J.bare) bare.push([F, ...J.bare]); R.axis = F.x; R.gap = c.gap; R.asked = c.bend; if (J.loose) for (const l of J.loose) loose.push(l); solid = next;
     });
     for (let i = 0; i < res.report.length; i++) for (let j = 0; j < i; j++) { const a = res.report[i], b = res.report[j]; if (a.ok && b.ok && a.reach && b.reach && hypot(a.pivot[0] - b.pivot[0], a.pivot[1] - b.pivot[1]) < (a.reach + b.reach) * 0.55) a.close = b.close = true; }
     let bodies = solid.decompose().map(k), neg = bodies.filter(b => b.volume() < 0); bodies = bodies.filter(b => b.volume() > 0.3); // crumbs are swept away
     let x = box0.max[0] + 6; for (const l of loose) { bodies.push(k(k(W.Manifold.revolve([[[0, 0], [l.r - 0.3, 0], [l.r, 0.3], [l.r, l.l - 0.3], [l.r - 0.3, l.l], [0, l.l]]], 40)).translate([x + l.r, (box0.min[1] + box0.max[1]) / 2, box0.min[2]]))); bodies[bodies.length - 1].isPin = true; x += l.r * 2 + 3; }
     done = collect(bodies, neg, ids, T.length / 3);
-    for (let t = 0; t < done.src.length; t++) if (done.src[t] >= 0) { const m = [0, 1, 2].map(i => (done.P[done.T[t * 3] * 3 + i] + done.P[done.T[t * 3 + 1] * 3 + i] + done.P[done.T[t * 3 + 2] * 3 + i]) / 3); for (const [F, X, y, z, V] of bare) { const q = F.in(m); if (abs(q[0]) < X && abs(q[1] - y) < V && abs(q[2] - z) < V) { done.src[t] = -1; break; } } } // a flat spot where a ring meets the skin of the model is not skin: no texture there
+    for (let t = 0; t < done.src.length; t++) if (done.src[t] >= 0) { const m = [0, 1, 2].map(i => (done.P[done.T[t * 3] * 3 + i] + done.P[done.T[t * 3 + 1] * 3 + i] + done.P[done.T[t * 3 + 2] * 3 + i]) / 3); for (const [F, X, y, z, V, x0] of bare) { const q = F.in(m); if (abs(q[0] - x0) < X && abs(q[1] - y) < V && abs(q[2] - z) < V) { done.src[t] = -1; break; } } } // a flat spot where a ring meets the skin of the model is not skin: no texture there
   });
   Object.assign(res, done);
   const inside = where(res.P, res.T, res.body); for (const R of res.report) if (R.ok && R.a && R.b) { R.A = inside(R.a); R.B = inside(R.b); }

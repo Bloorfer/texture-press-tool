@@ -44,7 +44,7 @@ function job(q) {
 function sendModel(extra) {
   const m = model, pos = new Float32Array(m.nt * 9);
   for (let i = 0; i < m.nt * 3; i++) for (let k = 0; k < 3; k++) pos[i * 3 + k] = m.P[m.T[i] * 3 + k];
-  post({ type: 'model', ...extra, pos, region: m.region.slice(), normal: m.N.slice(), area: Float32Array.from(m.A), regions: m.regions.map(r => ({ kind: r.kind, area: r.area, n: r.n, c: r.c, closed: !!r.closed })), box: m.box, volume: m.volume, open: m.open, tangled: m.tangled, notes: base ? base.notes : m.notes, nt: m.nt, src: m.src, body: m.body, bodies: m.bodies, report: m.report, repaired: m.repaired });
+  post({ type: 'model', ...extra, pos, region: m.region.slice(), normal: m.N.slice(), area: Float32Array.from(m.A), regions: m.regions.map(r => ({ kind: r.kind, area: r.area, n: r.n, c: r.c, closed: !!r.closed })), box: m.box, volume: m.volume, open: m.open, tangled: m.tangled, notes: base ? base.notes : m.notes, nt: m.nt, whole: base && base.box, src: m.src, body: m.body, bodies: m.bodies, report: m.report, repaired: m.repaired });
 }
 let base = null; // the model before any cuts; every change to a cut starts again from here
 const make = (P, T, a) => { pick = plan = null; model = base = C.segment(C.makeModel(P, T), a); };

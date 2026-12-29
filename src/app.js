@@ -225,7 +225,7 @@ canvas.addEventListener('pointerdown', e => {
   if (e.button) return; const h = hit(e.clientX, e.clientY); down = { x: e.clientX, y: e.clientY, moved: false, h };
   if (tool === 'cut' && h && moved) setMove(0);
   const near = tool === 'cut' && !h && e.button === 0 && [30, 60, 100].some(d => [0, 1, 2, 3, 4, 5, 6, 7].some(a => hit(e.clientX + d * Math.cos(a * 0.7854), e.clientY + d * Math.sin(a * 0.7854)))); // a cut may start just beside the model
-  if ((near || (tool === 'cut' && h) || (tool === 'split' && how === 'line' && h)) && e.isPrimary) { line = { h, x: e.clientX, y: e.clientY }; orbit.enabled = false; canvas.setPointerCapture(e.pointerId); }
+  if ((near || (tool === 'cut' && h) || (tool === 'split' && how === 'line' && h)) && e.isPrimary) { line = { h, x: e.clientX, y: e.clientY }; if (tool === 'cut' && prefs.cutHow === 'paint') line.pts = [[line.x, line.y]]; orbit.enabled = false; canvas.setPointerCapture(e.pointerId); }
   if (tool === 'brush' && h && e.isPrimary) { painting = true; dabbed = []; orbit.enabled = false; canvas.setPointerCapture(e.pointerId); dab(h, e.shiftKey); }
 }, true);
 canvas.addEventListener('pointermove', e => {
@@ -450,12 +450,13 @@ function gotSplit(m) {
   if (wants) askParts();
 }
 function drawLine(e) {
+  if (line.pts) { for (const q of e.getCoalescedEvents?.() || []) line.pts.push([q.clientX, q.clientY]); line.pts.push([e.clientX, e.clientY]); const r = canvas.getBoundingClientRect(), s = $('cutLine'); s.toggleAttribute('hidden', false); s.lastElementChild.setAttribute('d', 'M' + line.pts.map(p => (p[0] - r.left).toFixed(1) + ' ' + (p[1] - r.top).toFixed(1)).join('L')); return; }
   let x = e.clientX, y = e.clientY; if (e.shiftKey) Math.abs(x - line.x) > Math.abs(y - line.y) ? y = line.y : x = line.x; line.x2 = x; line.y2 = y;
   const r = canvas.getBoundingClientRect(), l = $('cutLine').firstElementChild, dx = x - line.x, dy = y - line.y, q = 3000 / (hypot(dx, dy) || 1); $('cutLine').toggleAttribute('hidden', false);
   for (const [k, v] of [['x1', line.x - r.left - dx * q], ['y1', line.y - r.top - dy * q], ['x2', line.x - r.left + dx * q], ['y2', line.y - r.top + dy * q]]) l.setAttribute(k, v); // the cut runs on past both ends
 }
 function endLine() {
-  const l = line; line = null; orbit.enabled = true; $('cutLine').toggleAttribute('hidden', true); if (tool === 'cut') return addCut(l); if (l.x2 === undefined || hypot(l.x2 - l.x, l.y2 - l.y) < 12) return hint(splitHint());
+  const l = line; line = null; orbit.enabled = true; $('cutLine').toggleAttribute('hidden', true); $('cutLine').lastElementChild.removeAttribute('d'); for (const k of ['x1', 'y1', 'x2', 'y2']) $('cutLine').firstElementChild.setAttribute(k, 0); if (tool === 'cut') return l.pts ? paintedCut(l.pts) : addCut(l); if (l.x2 === undefined || hypot(l.x2 - l.x, l.y2 - l.y) < 12) return hint(splitHint());
   const r = canvas.getBoundingClientRect(), at = (x, y) => new THREE.Vector3((x - r.left) / r.width * 2 - 1, 1 - (y - r.top) / r.height * 2, 0.5).unproject(cam).sub(cam.position), n = at(l.x, l.y).cross(at(l.x2, l.y2)).normalize(), o = world.worldToLocal(cam.position.clone()), p = model.pos;
   const tris = ownArea(l.h.r), id = fresh(picks()), next = Int32Array.from(picks()), side = i => (p[i] - o.x) * n.x + (p[i + 1] - o.y) * n.y + (p[i + 2] - o.z) * n.z; let a = 0, b = 0, torn = 0;
   for (const t of tris) { const s = [0, 3, 6].map(k => side(t * 9 + k)), up = s[0] + s[1] + s[2] > 0, w = model.area[t]; if (up) { next[t] = id; a += w; } else b += w; if (min(...s) < 0 && max(...s) > 0) torn += w; }
@@ -484,8 +485,8 @@ ctls.push(() => { const z = zone(), flat = z.src.id === 'plain', art = z.src.kin
 var recut = null, nextCuts = null, picked = -1, moved = 0, rest = null; // recut: a cut being worked out. picked: the cut being changed, -1 = all of them
 const ABOUT = { hinge: 'A pin inside a ring. Bends side to side and prints in one piece.', rings: 'Two round rings through each other. Moves in every direction, like a chain, and fits smaller models than a hinge.', pins: 'Makes two parts with matching holes, plus loose pins to glue in.', plain: 'Makes two parts with flat faces to glue.' };
 const isJoint = c => c.kind === 'hinge' || c.kind === 'rings', autoGap = n => max(0.3, round(n * 1.1 * 20) / 20);
-const cutHint = () => S.cuts.length ? 'Drag across the model to add another. Drag farther away to turn.' : 'Drag a line across the model where it should part. Drag farther away to turn.';
-const wish = () => ({ kind: 'hinge', gap: 0, size: 0.5, bend: 25, ...prefs.cut }), current = () => S.cuts[picked] || S.cuts[S.cuts.length - 1] || wish();
+const cutHint = () => prefs.cutHow === 'paint' ? 'Paint a line across the model from one side to the other. The cut follows it. Drag farther away to turn.' : S.cuts.length ? 'Drag across the model to add another. Drag farther away to turn.' : 'Drag a line across the model where it should part. Drag farther away to turn.';
+const wish = () => ({ kind: 'hinge', gap: 0, size: 0.5, bend: 25, face: 'dome', ...prefs.cut }), current = () => S.cuts[picked] || S.cuts[S.cuts.length - 1] || wish();
 function startCut(remap, was) { recut = { remap, old: model, sel: S.sel, pick: S.pick, was: was || snap() }; token++; hover = -1; busy(S.cuts.length ? 'Working out the joints' : 'Putting it back together'); send({ type: 'cuts', cuts: S.cuts, angle: S.angleTol }); render(); }
 function changeCuts(fn, tag = '') { // the model is cut again from the original each time, so any joint can be changed later
   if (!model) return; if (recut) { nextCuts = fn(structuredClone(nextCuts || S.cuts)); return; }
@@ -504,15 +505,23 @@ function carry({ old, sel, pick, ap }, m) { // textures and areas follow their t
   let top = 0; if (pick) for (const v of pick) if (v > top) top = v;
   S.sel = Uint8Array.from(to, o => o < 0 ? 0 : sel[o]); S.pick = pick && Int32Array.from(to, (o, t) => o < 0 ? top + 1 + m.region[t] : pick[o]); S.strokes = S.strokes.map(s => ({ ...s, t: back.get(s.t) ?? 0 }));
 }
-function addCut(l) {
+function paintedCut(pts) { // a freehand line: the straight line through it sets the direction, the line itself shapes the cut
+  let len = 0; const q = [pts[0]]; for (const p of pts.slice(1)) { const l = q[q.length - 1], d = hypot(p[0] - l[0], p[1] - l[1]), n = Math.ceil(d / 5); len += d; for (let i = 1; i <= n; i++) q.push([l[0] + (p[0] - l[0]) * i / n, l[1] + (p[1] - l[1]) * i / n]); }
+  const a = q[0], b = q[q.length - 1]; if (len < 12) return hint(cutHint()); if (hypot(b[0] - a[0], b[1] - a[1]) < len * 0.35) return hint('Paint across the model from one side to the other, without going back or around.');
+  const on = q.map(p => ({ s: p, h: hit(...p) })).filter(p => p.h); if (on.length < 3) return hint(cutHint());
+  const m = [0, 1].map(k => on.reduce((t, p) => t + p.s[k], 0) / on.length); let xx = 0, xy = 0, yy = 0; for (const { s } of on) { const x = s[0] - m[0], y = s[1] - m[1]; xx += x * x; xy += x * y; yy += y * y; } const t = 0.5 * Math.atan2(2 * xy, xx - yy), d = [Math.cos(t), Math.sin(t)], u = on.map(p => (p.s[0] - m[0]) * d[0] + (p.s[1] - m[1]) * d[1]), lo = min(...u), hi = max(...u);
+  let c = 0; u.forEach((v, i) => { if (Math.abs(v - (lo + hi) / 2) < Math.abs(u[c] - (lo + hi) / 2)) c = i; }); const every = Math.ceil(on.length / 60), path = on.filter((_, i) => i % every === 0 || i === on.length - 1).map(p => p.h.p.map(v => +v.toFixed(3)));
+  addCut({ x: m[0] + d[0] * lo, y: m[1] + d[1] * lo, x2: m[0] + d[0] * hi, y2: m[1] + d[1] * hi }, { h: on[c].h, s: on[c].s, path });
+}
+function addCut(l, paint) {
   if (l.x2 === undefined || hypot(l.x2 - l.x, l.y2 - l.y) < 12) return hint(cutHint()); const r = canvas.getBoundingClientRect();
   const at = (x, y) => new THREE.Vector3((x - r.left) / r.width * 2 - 1, 1 - (y - r.top) / r.height * 2, 0.5).unproject(cam).sub(cam.position), n = at(l.x, l.y).cross(at(l.x2, l.y2)).normalize();
-  const on = []; for (let i = 0; i <= 40; i++) { const h = hit(l.x + (l.x2 - l.x) * i / 40, l.y + (l.y2 - l.y) * i / 40); if (h) on.push(h); } if (!on.length) return hint(cutHint());
-  const h = on[on.length >> 1], w = wish(), c = { p: h.p.map((v, i) => v - h.n[i] * 0.05), n: [n.x, n.y, n.z], ...w, flip: false, noz: prefs.nozzle };
+  const on = []; for (let i = 0; i <= 40; i++) { const h = hit(l.x + (l.x2 - l.x) * i / 40, l.y + (l.y2 - l.y) * i / 40); if (h) on.push(h); } if (!on.length && !paint) return hint(cutHint());
+  const h = paint ? paint.h : on[on.length >> 1], w = wish(), c = { p: h.p.map((v, i) => v - h.n[i] * 0.05), n: [n.x, n.y, n.z], ...w, flip: false, noz: prefs.nozzle }; if (paint) { const d = at(...paint.s).normalize(); c.path = paint.path; c.dir = [d.x, d.y, d.z]; }
   picked = -1; changeCuts(q => [...q, c]);
 }
 const setCut = (k, v, tag) => { prefs.cut = { ...prefs.cut, [k]: v }; if (S.cuts.length) changeCuts(c => c.map((q, i) => picked < 0 || picked === i ? { ...q, [k]: v } : q), tag); render(); save(); };
-seg('cKind', () => current().kind, v => setCut('kind', v));
+seg('cKind', () => current().kind, v => setCut('kind', v)); seg('cFace', () => current().face || 'flat', v => setCut('face', v)); seg('cHow', () => prefs.cutHow || 'line', v => { prefs.cutHow = v; hint(cutHint()); save(); render(); });
 for (const [k, label, unit, lo, hi, st, of, to] of [['gap', 'Gap', 'mm', 0.15, 1, 0.05, v => v || autoGap(prefs.nozzle), v => v], ['size', 'Joint size', '%', 0, 100, 5, v => v * 100, v => v / 100], ['bend', 'Bend', '°', 10, 45, 1, v => v, v => v]]) {
   const row = document.createElement('div'), id = 'j-' + k; row.className = 'ctl'; row.id = id + '-row'; const lab = Object.assign(document.createElement('label'), { textContent: label, htmlFor: id }), s = Object.assign(document.createElement('input'), { type: 'range', id, min: lo, max: hi, step: st }), w = document.createElement('span'), n = Object.assign(document.createElement('input'), { type: 'number', id: id + '-n', min: lo, max: hi, step: 'any' }); n.setAttribute('aria-label', label); w.className = 'num'; w.append(n, unit); row.append(lab, s, w); $('cSet').append(row);
   s.oninput = () => { n.value = +(+s.value).toFixed(2); }; s.onchange = () => setCut(k, to(+s.value), id); n.onchange = () => { if (n.value !== '' && isFinite(n.value)) setCut(k, to(clamp(+n.value, lo, hi)), ''); };
@@ -520,18 +529,20 @@ for (const [k, label, unit, lo, hi, st, of, to] of [['gap', 'Gap', 'mm', 0.15, 1
 }
 const WHY = { upright: 'Joints bend side to side, so the cut has to stand upright. Draw it from above, turn the model under Model size and turn, or use Pins.', miss: 'This line misses the model.', joined: 'The two sides are still connected, so nothing was cut. The line must go right through one limb or body.', broken: 'The joint does not form cleanly here. Move it, or try another size.' };
 function cutNotes(brief) { // -> [warn, text]
-  if (!model || !S.cuts.length || recut) return []; const rep = model.report || [], out = [], many = S.cuts.length > 1; let fine = 0;
+  if (!model || !S.cuts.length || recut) return []; const rep = model.report || [], out = [], many = S.cuts.length > 1, up = []; let fine = 0;
   if (model.repaired && !brief) out.push([0, 'The file had holes or shared edges. They were closed before cutting.']);
   rep.forEach((r, i) => { const c = S.cuts[i], who = many ? (isJoint(c) ? 'Joint ' : 'Cut ') + (i + 1) + ': ' : '', say = t => out.push([1, who + (who ? t : t[0].toUpperCase() + t.slice(1))]); if (!c) return;
-    if (!r.ok) return say(r.why === 'small' ? `too thin here${r.need ? `. A ${c.kind === 'rings' ? 'pair of rings' : 'hinge'} needs about ${fmt(r.need[0])} mm across and ${fmt(r.need[1])} mm tall${r.have ? `, and this spot is ${fmt(r.have[0])} by ${fmt(r.have[1])} mm at most` : ''}` : ''}. ${c.kind === 'hinge' ? 'Move it, or try Rings, which fit smaller spots.' : 'Move it, or make the model bigger.'}` : WHY[r.why] || WHY.broken);
+    if (!r.ok) return say(r.why === 'small' ? `too thin here${r.need ? `. A ${c.kind === 'rings' ? 'pair of rings' : 'hinge'} needs about ${fmt(r.need[0])} mm across and ${fmt(r.need[1])} mm tall${r.have ? `, and this spot is ${fmt(r.have[0])} by ${fmt(r.have[1])} mm at most` : ''}` : ''}. ${c.kind === 'hinge' ? 'Move it, try Rings, which fit smaller spots, or make the model bigger.' : 'Move it, or make the model bigger.'}` : WHY[r.why] || WHY.broken);
     let bad = false; const warn = t => { bad = true; say(t); };
     if (r.loose?.length) warn(`the parts could slip apart ${r.loose[0] === 'along' ? 'when pulled' : r.loose[0]}. Try a larger size.`);
     if (r.bend !== undefined && r.bend < (c.kind === 'hinge' ? min(r.asked - 5, 40) : 8)) warn(`bends only about ${r.bend}° each way before it touches.`);
     if (r.gap && isJoint(c) && r.gap < (c.noz || 0.4) * 0.7) { if (doc.sample !== 'gaptest') warn(`a ${fmt(r.gap)} mm gap may fuse with a ${c.noz} mm nozzle.`); }
+    if (r.flat && !brief) out.push([0, (who || '') + (who ? 'r' : 'R') + 'ounded faces do not fit here, so this one is flat.']);
     if (c.kind === 'rings' && r.dims?.bar < 1.2) warn(`the rings are only ${fmt(r.dims.bar)} mm thick here, so they may snap. A larger model or joint size makes them stronger.`);
     if (r.close) warn('very close to its neighbor. Space them out so both stay strong.');
-    if (r.lift > 0.6 && isJoint(c)) warn(`the model is ${fmt(r.lift)} mm above the bed here, so it needs support underneath.`);
+    if (r.lift > 0.6 && isJoint(c)) { bad = true; up.push([i + 1, r.lift]); }
     if (r.warn === 'thinpin') warn('too small for pins, so it is a plain cut.'); if (!bad) fine++; });
+  if (up.length) out.push([1, `${many ? `Joint${up.length > 1 ? 's' : ''} ${up.map(u => u[0]).join(', ')}` : 'The joint'} ${up.length > 1 ? 'are' : 'is'} up off the bed (${fmt(max(...up.map(u => u[1])))} mm${up.length > 1 ? ' at most' : ''}), so print with supports.`]);
   if (fine) out.unshift([0, brief ? `${fine === rep.length ? (fine === 1 ? 'The cut is' : `All ${fine} cuts are`) : `${fine} of ${rep.length} cuts are`} good.` : fine === rep.length ? (many ? `All ${fine} checked: ` : 'Checked: ') + (S.cuts.every(isJoint) ? 'held together, and free to bend.' : 'clean cuts.') : `${fine} of ${rep.length} work.`]);
   return brief ? out.filter(([w], i) => w ? i < 3 : true) : out;
 }
@@ -539,8 +550,8 @@ const badCut = i => { const r = model?.report?.[i]; return !!r && !recut && (!r.
 function drawCuts() {
   const list = $('cList'), mk = (t, i) => { const b = document.createElement('button'); b.textContent = t; b.setAttribute('role', 'option'); b.setAttribute('aria-selected', picked === i); if (badCut(i)) b.className = 'bad'; b.onclick = () => { picked = i; render(); redraw(); }; return b; };
   list.hidden = S.cuts.length < 2; list.replaceChildren(mk('All', -1), ...S.cuts.map((_, i) => mk(String(i + 1), i))); if (S.cuts.length === 1) picked = -1;
-  const c = current(), j = isJoint(c); $('cAbout').textContent = ABOUT[c.kind]; $('j-gap-row').hidden = c.kind === 'plain'; $('j-size-row').hidden = c.kind === 'plain'; $('j-bend-row').hidden = c.kind !== 'hinge'; $('cFlip').hidden = !j; $('cFlip').disabled = $('cDel').disabled = $('cClear').disabled = !S.cuts.length; $('cDel').hidden = S.cuts.length > 1 && picked < 0; $('cClear').hidden = S.cuts.length < 2; $('moveBox').hidden = !model?.report?.some(r => r.ok);
-  $('cIssues').replaceChildren(...(S.cuts.length ? cutNotes(false) : [[0, 'Drag a line across the model where it should part.']]).map(([w, t]) => { const li = document.createElement('li'), d = document.createElement('div'); if (w) li.className = 'w'; d.textContent = t; li.append(d); return li; }));
+  const c = current(), j = isJoint(c); $('cAbout').textContent = ABOUT[c.kind]; $('j-gap-row').hidden = c.kind === 'plain'; $('j-size-row').hidden = c.kind === 'plain'; $('j-bend-row').hidden = c.kind !== 'hinge' && !(c.kind === 'rings' && c.face === 'dome'); $('cFaceRow').hidden = c.kind !== 'rings'; $('cFlip').hidden = !j; $('cFlip').disabled = $('cDel').disabled = $('cClear').disabled = !S.cuts.length; $('cDel').hidden = S.cuts.length > 1 && picked < 0; $('cClear').hidden = S.cuts.length < 2; { const g = growth(); $('cGrow').hidden = !g; $('cGrow').textContent = `Scale the model to ${g}% so they fit`; } $('moveBox').hidden = !model?.report?.some(r => r.ok);
+  $('cIssues').replaceChildren(...(S.cuts.length ? cutNotes(false) : [[0, prefs.cutHow === 'paint' ? 'Paint a line across the model where it should part.' : 'Drag a line across the model where it should part.']]).map(([w, t]) => { const li = document.createElement('li'), d = document.createElement('div'); if (w) li.className = 'w'; d.textContent = t; li.append(d); return li; }));
   const n = tool === 'cut' ? S.cuts : []; $('marks').replaceChildren(...n.map((_, i) => { const b = document.createElement('button'); b.textContent = i + 1; b.title = 'Change this one'; b.setAttribute('aria-pressed', picked === i); if (badCut(i)) b.className = 'bad'; b.onclick = () => { picked = picked === i ? -1 : i; render(); redraw(); }; return b; })); redraw();
 }
 function placeMarks() { const m = $('marks'); if (tool !== 'cut') { if (m.children.length) m.replaceChildren(); return; } const r = canvas.getBoundingClientRect(), v = new THREE.Vector3(); S.cuts.forEach((c, i) => { const b = m.children[i]; if (!b) return; const R = model?.report?.[i], q = R?.pivot && moved ? moveOf(i) : null; v.set(...c.p); if (q) v.applyMatrix4(q); world.localToWorld(v).project(cam); b.style.left = (v.x + 1) / 2 * r.width + 'px'; b.style.top = (1 - v.y) / 2 * r.height + 'px'; }); }
@@ -567,12 +578,22 @@ const mulM = (a, b) => [0, 1, 2].flatMap(i => [0, 1, 2].map(j => a[i * 3] * b[j]
 function transform(m, f = 1) { // applies to the model, brush marks and stamps alike; it starts a fresh undo history
   if (!model || recut) return; const ap = p => [0, 1, 2].map(i => m[i * 3] * p[0] + m[i * 3 + 1] * p[1] + m[i * 3 + 2] * p[2]), rot = p => ap(p).map(x => x / f);
   S = { ...S, zones: S.zones.map(z => ({ ...z, stamp: z.stamp && { p: ap(z.stamp.p), n: rot(z.stamp.n) } })), strokes: S.strokes.map(s => { const p = ap([s.x, s.y, s.z]); return { ...s, x: p[0], y: p[1], z: p[2], r: s.r * f, n: rot(s.n) }; }) };
-  if (recut) return; S.cuts = S.cuts.map(c => ({ ...c, p: ap(c.p), n: rot(c.n) })); if (S.cuts.length) recut = { remap: true, old: model, sel: S.sel, pick: S.pick, was: snap(), ap };
-  undoStack.length = redoStack.length = 0; doc.xform = mulM(m, doc.xform || [1, 0, 0, 0, 1, 0, 0, 0, 1]); token++; thinKey = ''; send({ type: 'xform', m, cuts: S.cuts, angle: S.angleTol });
+  if (recut) return; S.cuts = S.cuts.map(c => ({ ...c, p: ap(c.p), n: rot(c.n), ...(c.path ? { path: c.path.map(ap), dir: rot(c.dir) } : {}) })); if (S.cuts.length) recut = { remap: true, old: model, sel: S.sel, pick: S.pick, was: snap(), ap };
+  undoStack.length = redoStack.length = 0; doc.xform = mulM(m, doc.xform || [1, 0, 0, 0, 1, 0, 0, 0, 1]); token++; thinKey = ''; busy(S.cuts.length ? 'Working out the joints' : 'Changing the model'); send({ type: 'xform', m, cuts: S.cuts, angle: S.angleTol });
 }
 $('modelBox').onclick = e => { const a = e.target.dataset.turn; if (a) transform({ x: [1, 0, 0, 0, 0, -1, 0, 1, 0], y: [0, 0, 1, 0, 1, 0, -1, 0, 0], z: [0, -1, 0, 1, 0, 0, 0, 0, 1] }[a]); };
 $('units').onchange = e => { const f = e.target.value / (doc.unit || 1); doc.unit = +e.target.value; transform([f, 0, 0, 0, f, 0, 0, 0, f], f); };
 ctls.push(() => { $('units').value = String(doc.unit || 1); });
+const wholeSize = () => (model.whole || model.box).size; // before any cuts
+const scaleNow = () => { const m = doc.xform; if (!m) return 1; return Math.cbrt(Math.abs(m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) + m[2] * (m[3] * m[7] - m[4] * m[6]))) / (doc.unit || 1); };
+function scaleBy(f) { if (!model || recut || !(f > 0) || !isFinite(f)) return; const big = max(...wholeSize()); f = clamp(f, 1 / big, 2000 / big); if (Math.abs(f - 1) < 1e-6) return render(); transform([f, 0, 0, 0, f, 0, 0, 0, f], f); }
+[['Width', 0], ['Depth', 1], ['Height', 2], ['Scale', -1]].forEach(([name, k]) => { // the size of the untextured model; typing one changes all
+  const l = document.createElement('label'), w = document.createElement('span'), n = Object.assign(document.createElement('input'), { type: 'number', min: 0, step: 'any', id: 'size-' + name.toLowerCase() }); n.setAttribute('aria-label', name + (k < 0 ? ' in percent' : ' in mm')); w.className = 'num'; w.append(n, k < 0 ? '%' : ''); l.append(name, w); $('sizes').append(l);
+  n.onchange = () => { const v = +n.value; if (v > 0) scaleBy(k < 0 ? v / 100 / scaleNow() : v / wholeSize()[k]); else render(); };
+  ctls.push(() => { if (model && document.activeElement !== n) n.value = +(k < 0 ? scaleNow() * 100 : wholeSize()[k]).toFixed(k < 0 ? 1 : 2); });
+});
+const growth = () => { let f = 1; if (!recut) for (const r of model?.report || []) if (!r.ok && r.why === 'small' && r.need && r.have) f = max(f, r.need[0] / r.have[0] * 1.15, r.need[1] / r.have[1] * 1.15); return f > 1 && f < 20 ? Math.ceil(scaleNow() * f * 20) * 5 : 0; }; // the scale at which every joint should fit
+$('cGrow').onclick = () => { const g = growth(); if (g) scaleBy(g / 100 / scaleNow()); };
 
 /* ---------- presets ---------- */
 const store = { get(k, d) { try { return JSON.parse(localStorage.getItem('texture-press:' + k)) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem('texture-press:' + k, JSON.stringify(v)); return true; } catch { return false; } } };

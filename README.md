@@ -31,11 +31,15 @@ To update, download it again and replace the old file. The version number is at 
 
 ## Making a flexi
 
-1. Press **Cut** and drag a line across the model where it should bend. Repeat for each joint.
+1. Press **Cut** and drag a line across the model where it should bend. Choose **Painted line** to draw the seam freehand. Repeat for each joint.
 2. Use **Try it** to see how it moves, and read the notes under it. Click a number to change just that joint.
 3. Print it flat, without supports.
 
 Hinges bend side to side; rings move in every direction and fit smaller models. Both print best with the model lying flat on the bed. The gap follows the **Nozzle** setting. Printers differ, so first print the **Joint gap test** from the Samples list: it has four joints, each with a wider gap, numbered by the notches to their right. Use the smallest gap that moves freely.
+
+With **Rings**, choose **Rounded** faces to hide the rings: one side is domed and the other cups over it. **Turn around** swaps the sides, and a smaller **Bend** gives a narrower seam.
+
+If the model is too small for a joint, make it bigger under **Model size and turn**.
 
 ## Something wrong?
 

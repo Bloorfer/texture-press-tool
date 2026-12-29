@@ -50,7 +50,7 @@
       <p id="hint" role="status">Starting up…</p>
     </div>
     <div id="marks"></div>
-    <svg id="cutLine" hidden><line/></svg>
+    <svg id="cutLine" hidden><line/><path/></svg>
     <div id="busy" hidden><i></i><span></span></div>
     <div id="drop" hidden>Drop to open</div>
   </section>
@@ -60,11 +60,14 @@
         <div class="row"><h2>Cut and joints</h2><button id="cutDone" class="solid">Done</button></div>
         <div class="seg" id="cKind" role="radiogroup" aria-label="Kind of cut"><button data-v="hinge" title="A pin inside a ring. Bends side to side.">Hinge</button><button data-v="rings" title="Two round rings through each other. Loose, like a chain.">Rings</button><button data-v="pins" title="Two parts, with holes for loose pins">Pins</button><button data-v="plain" title="Two parts with flat faces">Plain</button></div>
         <p class="note" id="cAbout"></p>
+        <div class="pickrow"><span id="cHowL">Draw with</span><div class="seg" id="cHow" role="radiogroup" aria-labelledby="cHowL"><button data-v="line">Straight line</button><button data-v="paint" title="The cut follows the line you paint">Painted line</button></div></div>
+        <div class="pickrow" id="cFaceRow"><span id="cFaceL">Cut faces</span><div class="seg" id="cFace" role="radiogroup" aria-labelledby="cFaceL"><button data-v="dome" title="One side is rounded and the other cups over it, which hides the rings">Rounded</button><button data-v="flat" title="Two flat faces, with the rings in the open">Flat</button></div></div>
         <div class="chips" id="cList" role="listbox" aria-label="Cuts"></div>
         <div id="cSet"></div>
         <div class="chips"><button id="cFlip">Turn around</button><button id="cDel">Delete</button><button id="cClear">Delete all</button></div>
         <label class="slide" id="moveBox">Try it <input id="move" type="range" min="-100" max="100" value="0"><button id="moveBack">Straighten</button></label>
         <ul id="cIssues" class="issues"></ul>
+        <button id="cGrow" hidden></button>
       </section>
       <div id="zones" role="tablist" aria-label="Textures on this model"></div>
 
@@ -128,6 +131,8 @@
 
       <details id="modelBox">
         <summary>Model size and turn</summary>
+        <div class="sizes" id="sizes"></div>
+        <p class="note">All sides change together. Texture, joint gaps and wall limits keep their real size.</p>
         <div class="chips"><button data-turn="x">Turn on X</button><button data-turn="y">Turn on Y</button><button data-turn="z">Turn on Z</button></div>
         <label class="line">File units <select id="units"><option value="1">Millimetres</option><option value="10">Centimetres</option><option value="25.4">Inches</option><option value="1000">Metres</option></select></label>
         <p class="note">The saved file keeps its original position, so it lines up with your CAD model unless you turn or rescale it here.</p>

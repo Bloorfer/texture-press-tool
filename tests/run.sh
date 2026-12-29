@@ -18,6 +18,8 @@ cut.cjs parts
 cut.cjs gap
 cut.cjs phone
 cut.cjs whale
+cut.cjs paint
+cut.cjs grow
 nowasm.cjs
 split.cjs head
 split.cjs line
@@ -37,5 +39,6 @@ seeds.mjs
 joints.mjs
 lizard.mjs
 whale.mjs
+curved.mjs
 LIST
 [ ! -e out/failed ] && echo "ALL PASS"
