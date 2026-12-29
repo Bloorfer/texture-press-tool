@@ -114,6 +114,16 @@
           <label class="chk" id="twoBox"><input type="checkbox" id="two"> Give the low parts their own color</label>
           <div class="ctl" id="levelBox" data-k="level" data-label="Low up to" data-unit="%" data-min="0.05" data-max="0.95" data-pct="1"></div>
           <button id="match">Use this pattern's colors</button>
+          <div class="fil">
+            <h3>Filament look</h3>
+            <div class="seg" id="fWho" role="radiogroup" aria-label="Which filament"><button data-v="0">Model</button><button data-v="1">This texture</button><button data-v="2">Low parts</button></div>
+            <label class="line">Ready-made <select id="fSet"><option value="">Choose…</option></select></label>
+            <div class="seg" id="fFinish" role="radiogroup" aria-label="Finish"><button data-v="std">Standard</button><button data-v="matte">Matte</button><button data-v="silk">Silk</button></div>
+            <div class="seg" id="fKind" role="radiogroup" aria-label="Colors in the spool"><button data-v="one">One color</button><button data-v="two">Two</button><button data-v="three">Three</button><button data-v="rainbow">Rainbow</button></div>
+            <div class="inks" id="fMore"><label><input type="color" id="f1"><span>Color 2</span></label><label><input type="color" id="f2"><span>Color 3</span></label><label><input type="color" id="f3"><span>Color 4</span></label></div>
+            <div class="ctl" id="fadeBox" data-g="fade" data-label="Repeats every" data-unit="mm" data-min="10" data-max="400" data-log="1"></div>
+            <p class="note" id="filNote"></p>
+          </div>
           <p class="note" id="inkNote"></p>
         </div>
       </section>

@@ -11,7 +11,7 @@ const CAP = 3e6;
 
 /* ---------- state ---------- */
 const newZone = (id = 'diamond', scale = 1) => { const p = P.get(id); return { src: { kind: 'pattern', id }, size: +(p.size * scale).toFixed(2), depth: p.depth, mode: 'raise', angle: 0, soft: 0, seed: 0, invert: false, dx: 0, dy: 0, wrap: 'auto', axis: 'auto', border: 0.8, blend: true, edges: true, undersides: false, repeat: 'once', stamp: null, color: null, low: null, two: false, level: 0.5 }; };
-let S = { zones: [newZone()], on: 0, sel: new Uint8Array(0), strokes: [], angleTol: 32, pick: null, paint: false, base: '#d8d5dc', cuts: [] }; // everything undo covers. cuts: parts and joints, see joints.js. pick: areas made by splitting faces
+let S = { zones: [newZone()], on: 0, sel: new Uint8Array(0), strokes: [], angleTol: 32, pick: null, paint: false, base: '#d8d5dc', fil: null, fade: 50, cuts: [] }; // everything undo covers. cuts: parts and joints, see joints.js. pick: areas made by splitting faces
 let doc = { name: 'knob', sample: 'knob', buf: null, xform: null };                          // the open model
 let prefs = { quality: 0.4, format: 'stl', nozzle: 0.4, cut: {}, bed: [220, 220, 250] };
 const images = new Map(); // key -> {w, h, l, a, thumb}
@@ -20,7 +20,7 @@ const zone = () => S.zones[S.on];
 const roll = id => P.get(id).random ? 1 + Math.floor(Math.random() * 9999) : 0; // a version number for patterns that have versions
 
 const undoStack = [], redoStack = [];
-const snap = () => ({ zones: structuredClone(S.zones), on: S.on, sel: S.sel, strokes: S.strokes, angleTol: S.angleTol, pick: S.pick, paint: S.paint, base: S.base, cuts: S.cuts });
+const snap = () => ({ zones: structuredClone(S.zones), on: S.on, sel: S.sel, strokes: S.strokes, angleTol: S.angleTol, pick: S.pick, paint: S.paint, base: S.base, fil: S.fil, fade: S.fade, cuts: S.cuts });
 const areaOf = t => S.pick ? S.pick[t] : model.region[t]; // what one click takes
 let lastTag = '', lastAt = 0;
 function edit(fn, tag = '', more = false) { // more: always part of the step before // sel and strokes are replaced, never changed in place
@@ -55,6 +55,9 @@ worker.onmessage = ({ data: m }) => {
 };
 const plain = () => ({ zones: S.zones, sel: S.sel, strokes: S.strokes, paint: S.paint });
 const highOf = (z, i) => z.color || hex(COLORS[i]), lowOf = z => z.low || S.base, inks = () => [S.base, ...S.zones.flatMap((z, i) => [highOf(z, i), lowOf(z)])];
+// how each filament looks: { finish: std | matte | silk, kind: one | two | three | rainbow, more: the other colors in the spool }. Only for show, apart from its first color
+const PLAINFIL = { finish: 'std', kind: 'one', more: [] }, KINDS = { one: 0, two: 1, three: 2, rainbow: 3 }, fils = () => [S.fil, ...S.zones.flatMap(z => [z.fil, z.low ? z.lowFil : S.fil])].map(f => f || PLAINFIL);
+const inkKeys = () => { const f = fils(); return inks().map((c, i) => [c, f[i].finish, f[i].kind, ...f[i].more.slice(0, KINDS[f[i].kind])].join()); }; // two spools of the same color but another look stay two filaments
 let sentPick = null; const syncPick = () => { if (S.pick !== sentPick) { sentPick = S.pick; send({ type: 'pick', pick: S.pick }); } };
 function covered() { const a = new Float64Array(S.zones.length + 1); if (model) for (let t = 0; t < S.sel.length; t++) a[S.sel[t]] += model.area[t]; const seen = S.strokes; let brush = 0; for (const s of seen) if (s.k) brush += s.r * s.r * 0.6; return { a, sum: a.reduce((x, y, i) => i ? x + y : x, 0) + brush }; }
 let area = { a: [0], sum: 0 };
@@ -113,10 +116,10 @@ function gotModel(m) {
   if (first) {
     undoStack.length = redoStack.length = 0; thinKey = '';
     const big = max(...m.box.size); scale = clamp(big / 45, 0.35, 4);
-    if (pendingState && pendingState.sel.length === m.nt) S = { pick: null, paint: false, base: '#d8d5dc', cuts: [], ...pendingState };
+    if (pendingState && pendingState.sel.length === m.nt) S = { pick: null, paint: false, base: '#d8d5dc', fil: null, fade: 50, cuts: [], ...pendingState };
     else {
       const id = S.zones[0].src.kind === 'pattern' ? S.zones[0].src.id : 'diamond';
-      S = { zones: [{ ...newZone(id, clamp(scale, 0.6, 2)), seed: roll(id) }], on: 0, sel: new Uint8Array(m.nt), strokes: [], angleTol: 32, pick: null, paint: S.paint, base: S.base, cuts: [] }; picked = -1; suit(S.zones[0]);
+      S = { zones: [{ ...newZone(id, clamp(scale, 0.6, 2)), seed: roll(id) }], on: 0, sel: new Uint8Array(m.nt), strokes: [], angleTol: 32, pick: null, paint: S.paint, base: S.base, fil: S.fil, fade: clamp(round(m.box.size[2]), 20, 200), cuts: [] }; picked = -1; suit(S.zones[0]);
       const face = m.regions.map((r, i) => [r.area * (r.n[2] < -0.9 ? 0.05 : r.hole ? 0.05 : r.kind === 'plane' && r.n[2] > 0.9 ? 0.6 : 1), i]).sort((a, b) => b[0] - a[0])[0][1];
       S.sel = m.regions.length < 2 ? regionSel(() => true, 1) : regionSel(r => r === face, 1);
       if (doc.sample === 'knob') { // show two textures at work
@@ -144,12 +147,30 @@ scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8494, 0.95));
 const key = new THREE.DirectionalLight(0xffffff, 2.9); key.castShadow = true; key.shadow.mapSize.set(2048, 2048); key.shadow.radius = 5; scene.add(key, key.target);
 const rim = new THREE.DirectionalLight(0xffffff, 0.5); scene.add(rim, rim.target);
 const world = new THREE.Group(); scene.add(world); // moves the model onto the bed without changing its coordinates
+const SLOTS = 18, vecs = V => ({ value: Array.from({ length: SLOTS }, () => new V()) }), uF = { uC2: vecs(THREE.Color), uC3: vecs(THREE.Color), uC4: vecs(THREE.Color), uFil: vecs(THREE.Vector4), uFade: { value: 50 } }; uF.uFil.value[0].set(0, 0, 0, 0);
+function showFils() { // slot 0 is the plain look, for areas and models without color
+  fils().forEach((f, i) => { if (++i >= SLOTS) return; const m = f.more, k = KINDS[f.kind]; for (const [u, c] of [[uF.uC2, m[0]], [uF.uC3, m[1]], [uF.uC4, m[2]]]) u.value[i].set(c || '#000'); uF.uFil.value[i].set(f.finish === 'silk' ? 1 : f.finish === 'matte' ? -1 : 0, +(k === 1), +(k === 2), +(k === 3)); }); uF.uFade.value = S.fade || 50; redraw();
+}
+const FILV = `attribute vec2 ink; uniform vec3 uC2[${SLOTS}], uC3[${SLOTS}], uC4[${SLOTS}]; uniform vec4 uFil[${SLOTS}]; varying vec4 vC2, vC3, vFil; varying vec3 vC4;\n`;
+// Two and three color spools carry the colors side by side, so which one shows depends on the way a wall faces and where you look from. Rainbow spools change along their length, so with height.
+const FILF = `
+vec3 filN = inverseTransformDirection(normal, viewMatrix), filV = inverseTransformDirection(normalize(vViewPosition), viewMatrix);
+vec2 filM = filN.xy + filV.xy * 0.55; vec3 filC = diffuseColor.rgb;
+vec2 filQ = filN.xy - filV.xy * 0.45; vec3 filT = exp(4.5 * vec3(dot(filQ, vec2(-0.999, 0.021)), dot(filQ, vec2(0.482, -0.876)), dot(filQ, vec2(0.517, 0.856)))); filT /= filT.x + filT.y + filT.z;
+float filH = fract(vC2.w / uFade) * 4.0; vec4 filR = max(vec4(0.0), 1.0 - abs(vec4(filH < 2.0 ? filH : filH - 4.0, filH - 1.0, filH - 2.0, filH - 3.0)));
+diffuseColor.rgb = filC * max(0.0, 1.0 - vFil.y - vFil.z - vFil.w) + mix(filC, vC2.rgb, smoothstep(-0.4, 0.4, dot(filM, vec2(0.88, 0.47)))) * vFil.y + (filC * filT.x + vC2.rgb * filT.y + vC3.rgb * filT.z) * vFil.z + (filC * filR.x + vC2.rgb * filR.y + vC3.rgb * filR.z + vC4 * filR.w) * vFil.w;
+if (abs(vReg - uHover) < 0.5) diffuseColor.rgb = mix(diffuseColor.rgb, uTint, 0.42);
+`, FILM = `
+float silk = max(vFil.x, 0.0), matte = max(-vFil.x, 0.0); vec3 filR3 = reflect(-filV, filN);
+material.specularColor = mix(material.specularColor, 0.08 + diffuseColor.rgb * 0.6, silk) * (1.0 - matte); material.roughness = mix(mix(material.roughness, 0.3, silk), 1.0, matte); material.diffuseColor *= 1.0 - 0.3 * silk;
+totalEmissiveRadiance += silk * (diffuseColor.rgb * 0.75 + 0.05) * (smoothstep(0.35, 0.95, filR3.z) * 0.6 + smoothstep(0.75, 0.98, dot(filR3, vec3(-0.75, -0.6, 0.28))) + 0.45 * pow(1.0 - max(dot(filN, filV), 0.0), 3.0));
+`;
 const uHover = { value: -1 }, uTint = { value: new THREE.Color() };
 const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0 });
 mat.onBeforeCompile = s => {
-  s.uniforms.uHover = uHover; s.uniforms.uTint = uTint;
-  s.vertexShader = 'attribute float reg; varying float vReg;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvReg = reg;');
-  s.fragmentShader = 'uniform float uHover; uniform vec3 uTint; varying float vReg;\n' + s.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\nif (abs(vReg - uHover) < 0.5) diffuseColor.rgb = mix(diffuseColor.rgb, uTint, 0.42);').replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n#ifdef USE_COLOR_ALPHA\nif (vColor.a < 0.5) normal = normalize(cross(dFdx(vViewPosition), dFdy(vViewPosition)));\n#endif');
+  Object.assign(s.uniforms, uF, { uHover, uTint });
+  s.vertexShader = FILV + 'attribute float reg; varying float vReg;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvReg = reg; { int k = int(ink.x + 0.5); float q = pow(ink.y / 255.0, 2.2); vC2 = vec4(uC2[k] * q, (modelMatrix * vec4(transformed, 1.0)).z); vC3 = vec4(uC3[k] * q, 0.0); vC4 = uC4[k] * q; vFil = uFil[k]; }');
+  s.fragmentShader = 'uniform float uHover, uFade; uniform vec3 uTint; varying float vReg; varying vec4 vC2, vC3, vFil; varying vec3 vC4;\n' + s.fragmentShader.replace('#include <lights_physical_fragment>', FILF + '#include <lights_physical_fragment>' + FILM).replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n#ifdef USE_COLOR_ALPHA\nif (vColor.a < 0.5) normal = normalize(cross(dFdx(vViewPosition), dFdy(vViewPosition)));\n#endif');
 };
 const mesh = new THREE.Mesh(new THREE.BufferGeometry(), mat); mesh.castShadow = mesh.receiveShadow = true; mesh.frustumCulled = false;
 const wire = new THREE.Mesh(mesh.geometry, new THREE.MeshBasicMaterial({ color: 0x000000, wireframe: true, transparent: true, opacity: 0.22 })); wire.visible = false; wire.frustumCulled = false;
@@ -210,7 +231,7 @@ function buildPicker() {
   const o = new THREE.BufferGeometry(); o.setAttribute('position', new THREE.BufferAttribute(model.pos, 3)); orig.geometry = o;
 }
 function showPreview(m) {
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(m.pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(m.nor, 3)); g.setAttribute('color', new THREE.BufferAttribute(m.col, 4, true)); g.setAttribute('reg', new THREE.BufferAttribute(m.reg, 1)); g.setIndex(new THREE.BufferAttribute(m.idx, 1));
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(m.pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(m.nor, 3)); g.setAttribute('color', new THREE.BufferAttribute(m.col, 4, true)); g.setAttribute('ink', new THREE.BufferAttribute(m.ink, 2)); g.setAttribute('reg', new THREE.BufferAttribute(m.reg, 1)); g.setIndex(new THREE.BufferAttribute(m.idx, 1));
   { const c = m.col; for (let i = 0; i < c.length; i++) if (i % 4 < 3) c[i] = LIN[c[i]]; }
   mesh.geometry.dispose(); mesh.geometry = wire.geometry = g; rest = m.bod ? { pos: m.pos.slice(), nor: m.nor.slice(), bod: m.bod } : null; if (moved) setMove(moved); if (!painting) dabs.count = 0;
   stats = m.stats; if (!queued && !exporting) busy(''); redraw(); readout(); issues(); estimate();
@@ -327,7 +348,7 @@ for (const el of document.querySelectorAll('.ctl')) {
   n.setAttribute('aria-label', d.label + ' in ' + (d.unit === '°' ? 'degrees' : d.unit === '%' ? 'percent' : d.unit)); wrap.className = 'num'; wrap.append(n, d.unit); el.append(lab, r, wrap);
   const to = v => log ? Math.log(max(v, lo) / lo) / Math.log(hi / lo) * 1000 : (v - lo) / (hi - lo) * 1000, from = x => { let v = log ? lo * (hi / lo) ** (x / 1000) : lo + (hi - lo) * x / 1000; if (d.step) v = round(v / d.step) * d.step; else if (!pct) v = +v.toPrecision(v < 1 ? 2 : 3); return +v.toFixed(3); };
   const get = () => k ? zone()[k] : S[d.g];
-  const set = (v, tag) => { if (!isFinite(v)) return; if (k === 'angle') v = turned(v); v = clamp(v, k === 'size' || k === 'dx' || k === 'dy' ? (k === 'size' ? 0.2 : -500) : lo, k === 'size' ? 400 : k === 'dx' || k === 'dy' ? 500 : k === 'depth' ? 20 : hi); if (v === get()) return; if (k) edit(() => { zone()[k] = v; }, tag); else edit(() => { S.angleTol = v; S.pick = null; cutting = null; send({ type: 'segment', angle: v }); }, tag); };
+  const set = (v, tag) => { if (!isFinite(v)) return; if (k === 'angle') v = turned(v); v = clamp(v, k === 'size' || k === 'dx' || k === 'dy' ? (k === 'size' ? 0.2 : -500) : lo, k === 'size' ? 400 : k === 'dx' || k === 'dy' ? 500 : k === 'depth' ? 20 : hi); if (v === get()) return; if (k) edit(() => { zone()[k] = v; }, tag); else if (d.g === 'fade') edit(() => { S.fade = v; }, tag); else edit(() => { S.angleTol = v; S.pick = null; cutting = null; send({ type: 'segment', angle: v }); }, tag); };
   r.oninput = () => { dragging = !!k; set(from(+r.value), id); }; r.onchange = () => { if (dragging) { dragging = false; queued = true; pump(); } };
   n.onchange = () => { set(pct ? n.value / 100 : +n.value, ''); render(); };
   ctls.push(() => { const v = get(); if (document.activeElement !== r || !dragging) r.value = to(v); if (document.activeElement !== n) n.value = pct ? round(v * 100) : +v.toFixed(2); });
@@ -349,7 +370,7 @@ $('format').onchange = e => { prefs.format = e.target.value; estimate(); issues(
 function render() {
   const z = zone(), c = COLORS[S.on], own = z.src.kind !== 'pattern';
   document.documentElement.style.setProperty('--zone', css(c));
-  const tabs = S.zones.map((q, i) => { const b = document.createElement('button'); b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', i === S.on); b.style.setProperty('--c', S.paint ? highOf(q, i) : css(COLORS[i])); b.append(document.createElement('i'), nameOf(q)); b.onclick = () => { S.on = i; render(); save(); }; return b; });
+  const tabs = S.zones.map((q, i) => { const b = document.createElement('button'); b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', i === S.on); b.style.setProperty('--c', S.paint ? spool(q, i) : css(COLORS[i])); b.append(document.createElement('i'), nameOf(q)); b.onclick = () => { S.on = i; render(); save(); }; return b; });
   if (S.zones.length < COLORS.length) { const b = document.createElement('button'); b.className = 'add'; b.textContent = 'Add texture'; b.onclick = () => { edit(() => { const used = S.zones.map(q => q.src.id), id = ['hex', 'leather', 'carbon', 'wood', 'ribs', 'dots', 'waves'].find(q => !used.includes(q)); S.zones.push({ ...newZone(id, clamp(scale, 0.6, 2)), seed: roll(id) }); S.on = S.zones.length - 1; suit(zone()); }); setSub(false); setTool('face'); hint('Click the faces for this texture.'); }; tabs.push(b); }
   if (S.zones.length > 1) { const b = document.createElement('button'); b.className = 'add'; b.textContent = 'Delete'; b.onclick = () => edit(() => { const k = S.on + 1; S.zones.splice(S.on, 1); S.sel = S.sel.map(v => v === k ? 0 : v > k ? v - 1 : v); S.strokes = S.strokes.filter(s => s.k !== k).map(s => s.k > k ? { ...s, k: s.k - 1 } : s); S.on = max(0, S.on - 1); }); tabs.push(b); }
   $('zones').replaceChildren(...tabs);
@@ -440,7 +461,7 @@ const TONES = Array.from({ length: 97 }, (_, i) => { const c = new THREE.Color()
 function paintAreas() {
   if (!model) return; const n = model.nt; let g = areas.geometry;
   if (areas.userData.of !== model.pos) { g.dispose(); g = areas.geometry = new THREE.BufferGeometry(); areas.userData.of = model.pos; const nor = new Float32Array(n * 9); for (let i = 0; i < n * 9; i++) nor[i] = model.normal[((i / 9) | 0) * 3 + i % 3];
-    g.setAttribute('position', new THREE.BufferAttribute(model.pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); g.setAttribute('color', new THREE.BufferAttribute(new Uint8Array(n * 12), 4, true)); g.setAttribute('reg', new THREE.BufferAttribute(new Float32Array(n * 3), 1)); }
+    g.setAttribute('position', new THREE.BufferAttribute(model.pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); g.setAttribute('color', new THREE.BufferAttribute(new Uint8Array(n * 12), 4, true)); g.setAttribute('reg', new THREE.BufferAttribute(new Float32Array(n * 3), 1)); g.setAttribute('ink', new THREE.BufferAttribute(new Uint8Array(n * 6), 2)); }
   const c = g.attributes.color, r = g.attributes.reg; for (let t = 0; t < n; t++) { const a = areaOf(t), q = a === joinTo ? [25, 20, 30] : TONES[a % 97]; for (let k = 0; k < 3; k++) { const o = (t * 3 + k) * 4; c.array[o] = q[0]; c.array[o + 1] = q[1]; c.array[o + 2] = q[2]; c.array[o + 3] = 255; r.array[t * 3 + k] = a; } }
   c.needsUpdate = r.needsUpdate = true; redraw();
 }
@@ -482,18 +503,39 @@ seg('how', () => how, v => { how = v; joinTo = -1; cutting = null; hint(splitHin
 ctls.push(() => { $('partsRow').hidden = !cutting || !['crease', 'angle'].includes(how); $('unsplit').disabled = !S.pick; if (tool === 'split') paintAreas(); });
 
 /* ---------- color ---------- */
-const LOOKS = { wood: ['#a9713f', '#6b4324'], bark: ['#7a5a3e', '#3f2d20'], planks: ['#b98a56', '#5e4026'], brick: ['#a8503a', '#cfc8bc'], cobble: ['#8f8d8a', '#4f4d4b'], stone: ['#9a968f', '#5f5c57'], cracked: ['#b58a62', '#5a3f2b'], ripples: ['#dcc08c', '#b8955c'], shingle: ['#6d5a50', '#3b302b'], leather: ['#8a5533', '#54311c'], hammered: ['#b8793f', '#7d4d25'], carbon: ['#3a3c42', '#17181b'], crystal: ['#8fc4d8', '#4d7f99'], quartz: ['#d9c8e8', '#8d6fb0'], scales: ['#4d8c57', '#24492f'], facets: ['#6f8fb8', '#40597c'], knit: ['#c4574e', '#83332d'], linen: ['#d6cbb4', '#a89a7c'], basket: ['#c79d62', '#7f5c30'], plate: ['#a9aeb5', '#6a6f77'], diamond: ['#8c9199', '#50545b'], hex: ['#e0a02c', '#3b3632'], honeycomb: ['#e0a02c', '#8a5a12'] };
+const LOOKS = { wood: ['#a9713f', '#6b4324'], bark: ['#7a5a3e', '#3f2d20'], planks: ['#b98a56', '#5e4026'], brick: ['#a8503a', '#cfc8bc'], cobble: ['#8f8d8a', '#4f4d4b'], stone: ['#9a968f', '#5f5c57'], cracked: ['#b58a62', '#5a3f2b'], ripples: ['#dcc08c', '#b8955c'], shingle: ['#6d5a50', '#3b302b'], leather: ['#8a5533', '#54311c'], hammered: ['#b8793f', '#7d4d25'], carbon: ['#3a3c42', '#17181b'], crystal: ['#8fc4d8', '#4d7f99'], quartz: ['#d9c8e8', '#8d6fb0'], scales: ['#4d8c57', '#24492f'], facets: ['#6f8fb8', '#40597c'], knit: ['#c4574e', '#83332d'], linen: ['#d6cbb4', '#a89a7c'], basket: ['#c79d62', '#7f5c30'], plate: ['#a9aeb5', '#6a6f77'], diamond: ['#8c9199', '#50545b'], triangles: ['#4f9aa8', '#24525c'], stars: ['#2f7f86', '#e6dcc4'], voronoi: ['#e4e0d8', '#5b6470'], bubbles: ['#7cc3cf', '#3b7f93'], circuit: ['#d2a640', '#14593a'], denim: ['#3f5f92', '#22365a'], cable: ['#e2d8c4', '#b3a488'], quilted: ['#8c2f3b', '#571b25'], chainmail: ['#a7adb5', '#3e434a'], rope: ['#c9a874', '#8a6c40'], fur: ['#8a5a34', '#4a2e1a'], feathers: ['#3d7f8f', '#1f4452'], dragon: ['#8c2b2b', '#401414'], snake: ['#8d8a4a', '#45431f'], coral: ['#e58a74', '#a04c40'], endgrain: ['#c08a52', '#6e4524'], lava: ['#4a4646', '#c8431c'], ice: ['#cfe6ef', '#7fb0c6'], damask: ['#c8a24a', '#4a1f36'], celtic: ['#b9964a', '#2c4a38'], seigaiha: ['#2f5b9a', '#e8ecf0'], mosaic: ['#3a86a0', '#ded7c8'], hex: ['#e0a02c', '#3b3632'], honeycomb: ['#e0a02c', '#8a5a12'] };
 const look = z => LOOKS[z.src.id] || ['#7f8792', '#474c55'];
 function suit(z) { if (S.paint && z.src.kind === 'pattern' && z.src.id !== 'plain' && !z.mine) [z.color, z.low] = look(z); } // mine: the person picked the color, so it stays
 function startPaint() { if (S.paint) return; S.paint = true; for (const z of S.zones) { suit(z); if (!z.color) z.color = '#2b2b30'; } if (prefs.format !== '3mf') { prefs.format = '3mf'; hint('Colors are kept in 3MF files, so the file type is now 3MF.'); } }
-const usedInks = () => { const all = inks(), k = new Set(); if (model) { const on = new Set(S.sel); for (const s of S.strokes) if (s.k) on.add(s.k); for (const i of on) { if (!i) { k.add(all[0]); continue; } const z = S.zones[i - 1]; if (!z) continue; k.add(all[2 * i - 1]); if (z.src.id !== 'plain' && (z.two || z.src.kind !== 'pattern')) k.add(all[2 * i]); } if (S.strokes.length && on.has(0)) k.add(all[0]); } return [...k]; };
+const usedInks = () => { const all = inkKeys(), k = new Set(); if (model) { const on = new Set(S.sel); for (const s of S.strokes) if (s.k) on.add(s.k); for (const i of on) { if (!i) { k.add(all[0]); continue; } const z = S.zones[i - 1]; if (!z) continue; k.add(all[2 * i - 1]); if (z.src.id !== 'plain' && (z.two || z.src.kind !== 'pattern')) k.add(all[2 * i]); } if (S.strokes.length && on.has(0)) k.add(all[0]); } return [...k]; };
 $('paint').onchange = e => edit(() => { if (e.target.checked) startPaint(); else S.paint = false; });
 for (const [id, put] of [['cBase', v => { S.base = v; }], ['cHigh', v => { zone().color = v; zone().mine = true; }], ['cLow', v => { zone().low = v; zone().mine = true; }]]) { $(id).oninput = e => { dragging = true; edit(() => put(e.target.value), id); }; $(id).onchange = () => { dragging = false; queued = true; pump(); }; }
 $('two').onchange = e => edit(() => { zone().two = e.target.checked; if (!zone().low) zone().low = look(zone())[1]; });
-$('match').onclick = () => edit(() => { const z = zone(); z.mine = false; suit(z); });
+$('match').onclick = () => edit(() => { const z = zone(); z.mine = false; z.fil = z.lowFil = null; suit(z); });
 ctls.push(() => { const z = zone(), flat = z.src.id === 'plain', art = z.src.kind !== 'pattern'; $('paint').checked = S.paint; $('inks').hidden = !S.paint; $('cBase').value = S.base; $('cHigh').value = highOf(z, S.on); $('cLow').value = lowOf(z); $('two').checked = !!z.two;
   $('twoBox').hidden = flat || art; $('lowBox').hidden = flat || (!art && !z.two); $('levelBox').hidden = flat || art || !z.two; $('match').hidden = flat || art || (!z.mine && z.color === look(z)[0]);
   $('lowBox').lastElementChild.textContent = art ? 'Behind it' : 'Low parts'; const n = usedInks().length; $('inkNote').textContent = n > 1 ? `Your slicer needs ${n} filaments, in this order: model, then each texture. Set them up before opening the file.` : ''; });
+
+let who = 1; // whose filament the controls below show: 0 the model, 1 this texture, 2 its low parts
+const SETS = { 'Silk, one color': { Gold: ['#d9a62e'], Silver: ['#c3c7cd'], Copper: ['#c06a3c'], Bronze: ['#8f6a35'], Red: ['#c2202c'], Blue: ['#2458c4'], Green: ['#1f9150'], Purple: ['#7a35b8'], White: ['#f0eee8'] },
+  'Silk, two colors': { 'Gold and silver': ['#d9a62e', '#c3c7cd'], 'Red and gold': ['#c2202c', '#dfae35'], 'Blue and green': ['#2354cc', '#22a765'], 'Purple and teal': ['#7a35b8', '#1fa3a3'], 'Black and copper': ['#26242a', '#c06a3c'], 'Pink and blue': ['#e0569a', '#3a78dc'] },
+  'Silk, three colors': { 'Red, yellow, blue': ['#cc2230', '#e8b92c', '#2559cc'], 'Gold, silver, copper': ['#d9a62e', '#c3c7cd', '#c06a3c'], 'Blue, purple, pink': ['#2a62d8', '#7a35b8', '#e0569a'], 'Green, gold, purple': ['#1f9150', '#dfae35', '#7a35b8'] },
+  'Matte, one color': { Charcoal: ['#37383c'], Bone: ['#e6dcc6'], Terracotta: ['#b8603f'], Sage: ['#8a9a78'], Slate: ['#5d6f82'], Mustard: ['#c99a3a'], Plum: ['#6b3f5a'] },
+  'Matte, two and three colors': { 'Bone and charcoal': ['#e6dcc6', '#37383c'], 'Sage and terracotta': ['#8a9a78', '#b8603f'], 'Red, white, blue': ['#a83a3a', '#e6e2d8', '#3b5688'], 'Sage, bone, slate': ['#8a9a78', '#e6dcc6', '#5d6f82'], 'Plum, mustard, teal': ['#6b3f5a', '#c99a3a', '#3c7f7c'] },
+  Rainbow: { 'Silk rainbow': ['#d8262c', '#ecc02e', '#26a55a', '#2b5fd6'], 'Matte pastel': ['#e3a0a6', '#ead9a0', '#a6cfae', '#a3b9dd'], 'Silk sunset': ['#f0b13a', '#e2572f', '#b52a6c', '#5a2f9e'], 'Silk ocean': ['#1b3f8f', '#2487c4', '#38c0b0', '#d6ecdf'] } };
+const setList = Object.entries(SETS).flatMap(([g, o]) => Object.entries(o).map(([name, c]) => ({ g, name, c, finish: g.startsWith('Matte') || name.startsWith('Matte') ? 'matte' : 'silk', kind: g === 'Rainbow' ? 'rainbow' : ['one', 'two', 'three'][c.length - 1] })));
+for (const g of Object.keys(SETS)) { const o = document.createElement('optgroup'); o.label = g; setList.forEach((s, i) => { if (s.g === g) o.append(new Option(s.name, i)); }); $('fSet').append(o); }
+const slotFil = () => (who === 0 ? S.fil : who === 1 ? zone().fil : zone().low ? zone().lowFil : S.fil) || PLAINFIL, slotColor = () => who === 0 ? S.base : who === 1 ? highOf(zone(), S.on) : lowOf(zone());
+function putFil(f, color) { const z = zone(); if (who === 0) { S.fil = f; if (color) S.base = color; return; } if (who === 1) { z.fil = f; z.color = color || highOf(z, S.on); } else { z.low = color || lowOf(z); z.lowFil = f; } if (color || f.kind !== 'one') z.mine = true; }
+const spin = (c, by) => { const o = {}, q = new THREE.Color(c); q.getHSL(o, THREE.SRGBColorSpace); return '#' + q.setHSL((o.h + by) % 1, max(o.s, 0.55), clamp(o.l, 0.35, 0.65), THREE.SRGBColorSpace).getHexString(); };
+seg('fWho', () => who, v => { who = +v; render(); });
+seg('fFinish', () => slotFil().finish, v => edit(() => putFil({ ...slotFil(), finish: v })));
+seg('fKind', () => slotFil().kind, v => edit(() => { const f = slotFil(), n = KINDS[v], c = slotColor(), more = f.more.slice(); for (let i = more.length; i < n; i++) more.push(spin(c, (i + 1) / (n + 1))); putFil({ ...f, kind: v, more }); }));
+$('fSet').onchange = e => { const s = setList[e.target.value]; e.target.value = ''; if (s) edit(() => putFil({ finish: s.finish, kind: s.kind, more: s.c.slice(1) }, s.c[0])); };
+[1, 2, 3].forEach(i => { const el = $('f' + i); el.oninput = () => { dragging = true; edit(() => { const f = slotFil(), more = f.more.slice(); more[i - 1] = el.value; putFil({ ...f, more }); }, 'f' + i); }; el.onchange = () => { dragging = false; queued = true; pump(); }; });
+ctls.push(() => { const z = zone(), low = !$('lowBox').hidden; if (who === 2 && !low) who = 1; const f = slotFil(), n = KINDS[f.kind]; $('fWho').lastElementChild.hidden = !low; for (const b of $('fWho').children) b.setAttribute('aria-checked', +b.dataset.v === who);
+  $('fMore').hidden = !n; [1, 2, 3].forEach(i => { $('f' + i).parentElement.hidden = i > n; if (i <= n) $('f' + i).value = f.more[i - 1]; }); $('fadeBox').hidden = n !== 3;
+  $('filNote').textContent = [n === 1 || n === 2 ? 'The colors sit side by side in the filament, so they shift as you turn the model.' : n === 3 ? 'The color changes with height. The real length depends on the spool and the size of the print.' : '', n || f.finish !== 'std' ? 'This is only an example of the look. The saved file holds the first color, and the real print will vary.' : ''].join(' ').trim(); showFils(); });
 
 /* ---------- cutting into parts, and joints ---------- */
 var recut = null, nextCuts = null, picked = -1, moved = 0, rest = null; // recut: a cut being worked out. picked: the cut being changed, -1 = all of them
@@ -681,6 +723,7 @@ const growth = () => { let f = 1; if (!recut) for (const r of model?.report || [
 $('cGrow').onclick = () => { const g = growth(); if (g) scaleBy(g / 100 / scaleNow()); };
 
 /* ---------- presets ---------- */
+const spool = (z, i) => { const f = z.fil, n = f ? KINDS[f.kind] : 0, c = highOf(z, i); return n ? `linear-gradient(90deg, ${[c, ...f.more.slice(0, n)].join()})` : c; };
 const store = { get(k, d) { try { return JSON.parse(localStorage.getItem('texture-press:' + k)) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem('texture-press:' + k, JSON.stringify(v)); return true; } catch { return false; } } };
 function drawPresets() { const list = store.get('presets', []); $('presets').replaceChildren(...list.map((p, i) => { const d = document.createElement('div'), a = document.createElement('button'), x = document.createElement('button'); a.textContent = p.name; a.onclick = () => edit(() => { Object.assign(zone(), structuredClone(p.zone), { stamp: null }); if (S.paint) suit(zone()); }); x.textContent = 'Delete'; x.setAttribute('aria-label', 'Delete preset ' + p.name); x.onclick = () => { store.set('presets', store.get('presets', []).filter((_, j) => j !== i)); drawPresets(); }; d.append(a, x); return d; })); }
 $('saveP').onsubmit = e => { e.preventDefault(); const z = structuredClone(zone()); if (z.src.kind !== 'pattern') return hint('Presets hold built-in patterns, not images or text.'); delete z.stamp; const name = $('pname').value.trim() || nameOf(z) + ' ' + z.size + ' mm'; if (!store.set('presets', [...store.get('presets', []).filter(p => p.name !== name), { name, zone: z }])) hint('This browser is blocking saved presets.'); $('pname').value = ''; drawPresets(); };
@@ -694,7 +737,7 @@ $('export').onclick = () => {
   if (ready) return offer(ready);
   if (!model || exporting) return; if (inClaude && !downloads) return void ($('est').textContent = 'Still connecting. Try again in a moment.');
   exporting = true; $('export').disabled = true; $('est').textContent = 'Working. Fine detail can take up to a minute.';
-  const name = doc.name.replace(/\.[^.]+$/, '') + '-textured'; send({ type: 'export', ...plain(), target: prefs.quality, cap: max(CAP, model.nt + 1e6), format: prefs.format, name, inks: inks() });
+  const name = doc.name.replace(/\.[^.]+$/, '') + '-textured'; send({ type: 'export', ...plain(), target: prefs.quality, cap: max(CAP, model.nt + 1e6), format: prefs.format, name, inks: inks(), keys: inkKeys() });
 };
 async function finishExport(m) {
   busy(''); exporting = false; $('export').disabled = false; m.filename = doc.name.replace(/\.[^.]+$/, '') + '-textured.' + (prefs.format === 'obj' || (prefs.format === 'stl' && m.pieces > 1) ? 'zip' : prefs.format);

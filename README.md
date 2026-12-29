@@ -6,7 +6,7 @@ It is one file that opens in your browser. No account, no sign-up, no install, n
 
 ![Texture Press with a creature head: orange skin, green scales and yellow eyes](docs/screenshot.png)
 
-**[Download](#download)** · **[Guide with pictures](docs/guide.md)** · **[Practice models](examples)** · **[Report a problem](https://github.com/Bloorfer/texture-press-tool/issues)**
+**[Try it now in your browser](https://bloorfer.github.io/texture-press-tool/)** · **[Download](#download)** · **[Guide with pictures](docs/guide.md)** · **[Practice models](examples)** · **[Report a problem](https://github.com/Bloorfer/texture-press-tool/issues)**
 
 ## What you can make
 
@@ -22,7 +22,14 @@ It is one file that opens in your browser. No account, no sign-up, no install, n
 - Cut a model that is too big for the printer into parts with pins or a screw.
 - Add a threaded hole, bolt or nut to a model you downloaded.
 
+## Use it online
+
+**[Open Texture Press](https://bloorfer.github.io/texture-press-tool/)**. There is nothing to download or sign up for. Your models are not uploaded: all the work happens in your own browser.
+
 ## Download
+
+Prefer to keep a copy, or work without internet?
+
 
 **[Get Texture-Press.html](https://github.com/Bloorfer/texture-press-tool/blob/main/Texture-Press.html)** (about 2 MB), then click the **Download raw file** button (a down arrow) at the top right of the file. This page always has the newest version.
 
@@ -32,13 +39,14 @@ To update, download it again and replace the old file. The version number is at 
 
 ## Features
 
-- **31 patterns:** knurling, hex, honeycomb, leather, wood grain, bark, scales, brick, stone, carbon fiber, knit, crystals and more, as real geometry your slicer can print. Put several on one model, and they blend where they meet. Natural ones can be shuffled so no two parts match.
+- **53 patterns:** knurling, hex, honeycomb, leather, wood grain, fur, feathers, dragon scales, brick, stone, carbon fiber, chainmail, cable knit, crystals, Celtic knots, damask and more, as real geometry your slicer can print. Put several on one model, and they blend where they meet. Natural ones can be shuffled so no two parts match.
 - **Your own image or text**, raised or engraved.
 - **Choose where it goes:** click faces, paint with a brush, or split a smooth model into parts.
 - **Cut and joints:** hinges or linked rings that print in one piece, or separate parts with pins, a screw or flat faces. Draw the cut as a straight line, or paint it freehand.
 - **Threads:** M4 to M30, common inch sizes and your own, as holes, posts, bolts and nuts. It can also thread a hole the model already has.
 - **Size:** scale the model and see it at its real size on your printer's bed.
 - **Color:** one color for the model and one for each texture, saved in 3MF files for multicolor printing.
+- **Filament looks:** preview matte, silk, dual-color, tri-color and rainbow filaments on your model.
 - **Print check:** warns about detail too fine for your nozzle, thin walls, joints that could slip apart and more.
 
 ## Questions
@@ -68,6 +76,10 @@ To update, download it again and replace the old file. The version number is at 
 ## About
 
 I made this because I was tired of creating accounts just to use a tool. It was built with [Claude](https://claude.com/claude-code), which wrote the code.
+
+## License
+
+[MIT](LICENSE). You can use, change and share it freely. The libraries inside have their own licenses, listed in [THIRD-PARTY.md](THIRD-PARTY.md).
 
 ## For developers
 

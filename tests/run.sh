@@ -23,6 +23,7 @@ cut.cjs grow
 cut.cjs turn
 cut.cjs bed
 thread.cjs new
+fil.cjs
 thread.cjs there
 thread.cjs screw
 nowasm.cjs
@@ -41,6 +42,7 @@ core.test.mjs rest
 core.test.mjs knob,box
 files.mjs
 seeds.mjs
+newpat.mjs
 joints.mjs
 lizard.mjs
 whale.mjs

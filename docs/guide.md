@@ -38,7 +38,7 @@ The colors you see (blue, red and so on) only show which texture is where. They 
 
 ![All the patterns](guide/patterns.jpg)
 
-Click a pattern to use it. The names above the pictures (Grip, Geometric, Woven, Natural, Built) narrow the list.
+Click a pattern to use it. The names above the pictures (Grip, Geometric, Woven, Natural, Built, Decorative) narrow the list.
 
 - **Shuffle** makes a new version of a natural pattern such as wood, bark, stone or crystals, so no two parts match. The version number lets you get the same one back later.
 - **Add texture** puts a second pattern on the same model. Each has its own tab and settings. Where two meet, they blend together. Turn that off with **Blend into neighboring textures** under Fit and edges.
@@ -106,6 +106,20 @@ The other ways to split: **By direction** separates top, sides and front, **With
 4. Save as **3MF**. STL files cannot hold color.
 
 Set up your filaments in the slicer before you open the file, in the order the panel lists. To color an area without any texture, use the **Color only** pattern.
+
+### Preview a filament
+
+![A vase in two-color silk](guide/filament.jpg)
+
+**Filament look** shows roughly how a special filament could look on your model.
+
+1. Tick **Color this model**, then choose what to change: **Model**, **This texture** or **Low parts**.
+2. Pick one from **Ready-made**, or set it up yourself:
+   - **Standard**, **Matte** or **Silk** sets how shiny it is.
+   - **Two** or **Three** colors is for spools with the colors side by side. Turn the model to see them shift.
+   - **Rainbow** changes color with height. **Repeats every** sets how tall one full set of colors is.
+
+This is only an example. The saved file holds the first color, and the real print depends on the spool, the slicer settings and the size of the print. A two-color, three-color or rainbow spool counts as one filament.
 
 ## Size, turning and your printer bed
 

@@ -589,16 +589,16 @@ function display(m, b, palette, pick) {
   const n = src.length, sm = new Int32Array(n), sh = new Int32Array(nv).fill(-1); // corners that share a smooth face also share their shading
   for (let s = 0; s < n; s++) { const v = src[s], f = faces[par[s]]; let o = sh[v]; while (o >= 0 && faces[par[o]] !== f) o = sm[o]; if (o < 0) { sm[s] = sh[v]; sh[v] = s; } }
   const lead = new Int32Array(n); for (let s = 0; s < n; s++) { const f = faces[par[s]]; let o = sh[src[s]]; while (o >= 0 && faces[par[o]] !== f) o = sm[o]; lead[s] = o; }
-  const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), col = new Uint8Array(n * 4), acc = new Float64Array(n * 3);
+  const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), col = new Uint8Array(n * 4), ink = new Uint8Array(n * 2), acc = new Float64Array(n * 3);
   for (let t = 0; t < nt; t++) { const A = T[t * 3] * 3, B = T[t * 3 + 1] * 3, C = T[t * 3 + 2] * 3, ux = P[B] - P[A], uy = P[B + 1] - P[A + 1], uz = P[B + 2] - P[A + 2], vx = P[C] - P[A], vy = P[C + 1] - P[A + 1], vz = P[C + 2] - P[A + 2], x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx;
     const wx = vx - ux, wy = vy - uy, wz = vz - uz, a = ux * ux + uy * uy + uz * uz, c = vx * vx + vy * vy + vz * vz, w = wx * wx + wy * wy + wz * wz, k = [1 / (a * c || 1), 1 / (a * w || 1), 1 / (c * w || 1)];
     for (let j = 0; j < 3; j++) { const s = lead[idx[t * 3 + j]] * 3; acc[s] += x * k[j]; acc[s + 1] += y * k[j]; acc[s + 2] += z * k[j]; } }
   const st = F.strokes.length;
   for (let i = 0; i < n; i++) { const v = src[i] * 3, w = lead[i] * 3, l = hypot(acc[w], acc[w + 1], acc[w + 2]) || 1; for (let k = 0; k < 3; k++) { pos[i * 3 + k] = P[v + k]; nor[i * 3 + k] = acc[w + k] / l; }
-    let z, c; const o = par[i]; if (paint) { const q = F.normalAt(base[v], base[v + 1], base[v + 2], o); F.push(base[v], base[v + 1], base[v + 2], o, q[0], q[1], q[2]); const k = F.ink(); z = (k + 1) >> 1; c = palette[k]; } else if (st) { const q = F.normalAt(base[v], base[v + 1], base[v + 2], o); F.weight(base[v], base[v + 1], base[v + 2], o, q[0], q[1], q[2]); z = F.zone() || (b.job.sel[o] && !strokeErased(F.strokes, F.SG, base[v], base[v + 1], base[v + 2], q[0], q[1], q[2]) ? b.job.sel[o] : 0); } else z = b.job.sel[o];
+    let z, c, slot = 0; const o = par[i]; if (paint) { const q = F.normalAt(base[v], base[v + 1], base[v + 2], o); F.push(base[v], base[v + 1], base[v + 2], o, q[0], q[1], q[2]); const k = F.ink(); z = (k + 1) >> 1; c = palette[k]; slot = k + 1; } else if (st) { const q = F.normalAt(base[v], base[v + 1], base[v + 2], o); F.weight(base[v], base[v + 1], base[v + 2], o, q[0], q[1], q[2]); z = F.zone() || (b.job.sel[o] && !strokeErased(F.strokes, F.SG, base[v], base[v + 1], base[v + 2], q[0], q[1], q[2]) ? b.job.sel[o] : 0); } else z = b.job.sel[o];
     c = c || palette[z ? 2 * z - 1 : 0]; const q = z ? F.Z[z] : null, h = q && !q.flat ? H[src[i]] / q.depth + (q.mode === 'raise' ? 0 : q.mode === 'cut' ? 1 : 0.5) : 1, s = q && !q.flat ? paint ? 0.78 + 0.22 * clamp(h, 0, 1) : 0.6 + 0.4 * clamp(h, 0, 1) : 1; // valleys are drawn darker
-    col[i * 4] = c[0] * s; col[i * 4 + 1] = c[1] * s; col[i * 4 + 2] = c[2] * s; col[i * 4 + 3] = q && q.crisp ? 0 : 255; } // alpha 0 asks the page to draw flat facets
-  return { pos, nor, col, idx, reg: Float32Array.from(par, o => area[o]), bod: m.body ? Uint16Array.from(par, o => m.body[o]) : null };
+    col[i * 4] = c[0] * s; col[i * 4 + 1] = c[1] * s; col[i * 4 + 2] = c[2] * s; col[i * 4 + 3] = q && q.crisp ? 0 : 255; ink[i * 2] = slot; ink[i * 2 + 1] = s * 255; } // alpha 0 asks the page to draw flat facets
+  return { pos, nor, col, ink, idx, reg: Float32Array.from(par, o => area[o]), bod: m.body ? Uint16Array.from(par, o => m.body[o]) : null };
 }
 function strokeErased(S, G, x, y, z, nx, ny, nz) { let gone = false; const c = G.cellOf(x, y, z); if (c < 0) return false; for (let i = G.count[c]; i < G.count[c + 1]; i++) { const s = S[G.list[i]]; if (hypot(x - s.x, y - s.y, z - s.z) < s.r * 0.85 && nx * s.n[0] + ny * s.n[1] + nz * s.n[2] > 0.1) gone = !s.k; } return gone; }
 

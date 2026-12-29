@@ -11,6 +11,6 @@ cut(/<meta name="claude:search"[^>]*>\n/);cut(/<link rel="preconnect".*\n/);cut(
 cut(/<script src="patterns.js"><\/script>/,'<script>'+inl(rd('patterns.js'))+'</script>\n<script>self.TP_ENGINE='+inl(JSON.stringify(engine))+'</script>');cut(/<script type="module" src="app.js"><\/script>/,'<script>'+inl(js)+'</script>');
 cut(/<title>/,'<link rel="icon" href="data:image/png;base64,'+fs.readFileSync('icon.png').toString('base64')+'">\n<title>');
 cut(/(<ul id="issues" class="issues"><\/ul><\/section>\n)/,'<ul id="issues" class="issues"></ul></section>\n      <section><p class="note">Version '+V+'</p></section>\n');
-h=h.replace('</body>',()=>'<script type="text/plain" id="licenses">\n'+inl(fs.readFileSync('../THIRD-PARTY.md','utf8'))+'</script>\n</body>');
+h=h.replace('</body>',()=>'<script type="text/plain" id="licenses">\n'+inl('Texture Press\n\n'+fs.readFileSync('../LICENSE','utf8')+'\n'+fs.readFileSync('../THIRD-PARTY.md','utf8'))+'</script>\n</body>');
 const left=h.replace(/<script[\s\S]*?<\/script>/g,'').replace(/<a [^>]*>/g,'').match(/(src|href)="(?!data:)[^"]*"/g);if(left)throw Error('still external: '+left);
 fs.writeFileSync('../Texture-Press.html',h);console.log((h.length/1e6).toFixed(2)+' MB');
