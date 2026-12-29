@@ -1,8 +1,26 @@
 # Texture Press
 
-A tool for adding textures and color to 3D models. Open an STL, OBJ or 3MF file, choose where the texture goes, and save a new file ready for your slicer.
+**A free tool that adds textures, flexi joints, screw threads and color to STL, OBJ and 3MF files for 3D printing.**
+
+It is one file that opens in your browser. No account, no sign-up, no install, no ads, and it works without internet. Your models never leave your computer.
 
 ![Texture Press with a creature head: orange skin, green scales and yellow eyes](docs/screenshot.png)
+
+**[Download](#download)** · **[Guide with pictures](docs/guide.md)** · **[Practice models](examples)** · **[Report a problem](https://github.com/Bloorfer/texture-press-tool/issues)**
+
+## What you can make
+
+| Flexi animals | Parts that screw together |
+|---|---|
+| ![A flexi lizard with four hinges](docs/guide/flexi.jpg) | ![A whale in two halves joined by a screw](docs/guide/screw.jpg) |
+| **Labels and logos** | **Multicolor textures** |
+| ![A box with SPARE SCREWS raised on the lid](docs/guide/text.jpg) | ![A vase with red bricks and pale mortar](docs/guide/color.jpg) |
+
+- Add a knurled grip to a knob or tool handle.
+- Put wood grain, leather, scales, stone or carbon fiber on a plain model.
+- Turn a solid STL into an articulated, print-in-place flexi.
+- Cut a model that is too big for the printer into parts with pins or a screw.
+- Add a threaded hole, bolt or nut to a model you downloaded.
 
 ## Download
 
@@ -12,21 +30,28 @@ Double-click the file to open it in your browser. There is nothing to install, i
 
 To update, download it again and replace the old file. The version number is at the bottom of the panel on the right.
 
-## How to use it
+## Features
 
-**[Read the guide](docs/guide.md)**. It explains every feature, with pictures and examples to follow. There are two practice models in [examples](examples).
-
-![A flexi lizard made with the Cut tool](docs/guide/flexi.jpg)
-
-## What it does
-
-- **Patterns:** knurls, hex, leather, wood, bark, scales, brick, carbon fiber, crystals and more. Natural ones can be shuffled so no two parts match.
-- **Your own image or text**, on one line or several.
+- **31 patterns:** knurling, hex, honeycomb, leather, wood grain, bark, scales, brick, stone, carbon fiber, knit, crystals and more, as real geometry your slicer can print. Put several on one model, and they blend where they meet. Natural ones can be shuffled so no two parts match.
+- **Your own image or text**, raised or engraved.
 - **Choose where it goes:** click faces, paint with a brush, or split a smooth model into parts.
-- **Cut and joints:** cut a model into parts, or turn a solid model into a flexi with hinges or linked rings that print in one piece.
-- **Threads:** add threaded holes and posts, with bolts and nuts that fit.
+- **Cut and joints:** hinges or linked rings that print in one piece, or separate parts with pins, a screw or flat faces. Draw the cut as a straight line, or paint it freehand.
+- **Threads:** M4 to M30, common inch sizes and your own, as holes, posts, bolts and nuts. It can also thread a hole the model already has.
+- **Size:** scale the model and see it at its real size on your printer's bed.
 - **Color:** one color for the model and one for each texture, saved in 3MF files for multicolor printing.
-- **Print check:** warns about detail too fine for your nozzle, thin walls and more.
+- **Print check:** warns about detail too fine for your nozzle, thin walls, joints that could slip apart and more.
+
+## Questions
+
+**Is it really free?** Yes. There is no paid version, no trial and nothing to sign up for.
+
+**Do I need to know CAD or Blender?** No. You click the model, pick a pattern and save.
+
+**Which slicers does it work with?** Any slicer that opens STL or 3MF files, such as OrcaSlicer, Bambu Studio, PrusaSlicer or Cura.
+
+**Will the joints and threads work on my printer?** They pass checks on the computer, but they are new and few people have printed them. Print the **Joint gap test** or **Thread fit test** from the Samples list first, and please [say how it went](https://github.com/Bloorfer/texture-press-tool/issues).
+
+**Can I use it for CNC?** It saves models, not toolpaths, so you would still need CAM software.
 
 ## Tips
 
@@ -39,6 +64,10 @@ To update, download it again and replace the old file. The version number is at 
 ## Something wrong?
 
 [Open an issue](https://github.com/Bloorfer/texture-press-tool/issues) and say what you did, what happened, and which browser and slicer you use.
+
+## About
+
+I made this because I was tired of creating accounts just to use a tool. It was built with [Claude](https://claude.com/claude-code), which wrote the code.
 
 ## For developers
 
