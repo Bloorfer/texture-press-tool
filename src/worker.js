@@ -1,5 +1,6 @@
 // Runs the geometry engine off the main thread. One request at a time; the page keeps only its newest preview request waiting.
-importScripts('patterns.js', 'core.js', 'parts.js', 'io.js');
+importScripts('patterns.js', 'core.js', 'parts.js', 'io.js', 'joints.js');
+if (!self.loadSolid) self.loadSolid = () => { importScripts('solid.js'); return self.loadSolid(); }; // the solid-cutting library is only fetched for the first cut
 const C = TexCore, maps = new Map(), images = new Map();
 let model = null, pick = null, plan = null; // pick: which area each triangle belongs to once a face has been split
 const post = (m, t = []) => self.postMessage(m, t);
@@ -43,9 +44,22 @@ function job(q) {
 function sendModel(extra) {
   const m = model, pos = new Float32Array(m.nt * 9);
   for (let i = 0; i < m.nt * 3; i++) for (let k = 0; k < 3; k++) pos[i * 3 + k] = m.P[m.T[i] * 3 + k];
-  post({ type: 'model', ...extra, pos, region: m.region.slice(), normal: m.N.slice(), area: Float32Array.from(m.A), regions: m.regions.map(r => ({ kind: r.kind, area: r.area, n: r.n, c: r.c, closed: !!r.closed })), box: m.box, volume: m.volume, open: m.open, tangled: m.tangled, notes: m.notes, nt: m.nt });
+  post({ type: 'model', ...extra, pos, region: m.region.slice(), normal: m.N.slice(), area: Float32Array.from(m.A), regions: m.regions.map(r => ({ kind: r.kind, area: r.area, n: r.n, c: r.c, closed: !!r.closed })), box: m.box, volume: m.volume, open: m.open, tangled: m.tangled, notes: base ? base.notes : m.notes, nt: m.nt, src: m.src, body: m.body, bodies: m.bodies, report: m.report, repaired: m.repaired });
 }
-const make = (P, T, a) => { pick = plan = null; model = C.segment(C.makeModel(P, T), a); };
+let base = null; // the model before any cuts; every change to a cut starts again from here
+const make = (P, T, a) => { pick = plan = null; model = base = C.segment(C.makeModel(P, T), a); };
+async function recut(cuts, a) {
+  pick = plan = null; if (!cuts || !cuts.length) { model = C.segment(base, a); return; }
+  try { await Joints.ready(); } catch (e) { console.warn(e); throw new Error('Cutting could not start in this view. Use the downloaded Texture-Press.html in your browser instead.'); }
+  const r = await Joints.apply(base.P, base.T, cuts), m = C.makeModel(r.P, r.T); Object.assign(m, { src: r.src, body: r.body, bodies: r.bodies, report: r.report, repaired: r.repaired, joint: Uint8Array.from(r.src, s => s < 0) }); model = C.segment(m, a);
+}
+function pieces(b, ink) { // what the slicer should treat as separate things: parts linked by a joint stay together
+  if (!model.body) return [{ P: b.P, T: b.T, ink }];
+  const g = Array.from({ length: model.bodies }, (_, i) => i), find = i => g[i] === i ? i : find(g[i]); for (const r of model.report) if (r.ok && r.reach && r.lift !== undefined && r.A >= 0 && r.B >= 0) g[find(r.A)] = find(r.B);
+  const ids = [...new Set(g.map((_, i) => find(i)))]; if (ids.length < 2) return [{ P: b.P, T: b.T, ink }];
+  let x = 0; return ids.map(id => { const to = new Map(), P = [], T = [], K = []; for (let t = 0; t < b.nt; t++) if (find(model.body[b.O[t]]) === id) { for (let k = 0; k < 3; k++) { const v = b.T[t * 3 + k]; let w = to.get(v); if (w === undefined) { to.set(v, w = P.length / 3); P.push(b.P[v * 3], b.P[v * 3 + 1], b.P[v * 3 + 2]); } T.push(w); } if (ink) K.push(ink[t]); }
+    const q = C.bounds(P); for (let i = 0; i < P.length; i += 3) { P[i] += x - q.lo[0]; P[i + 2] -= q.lo[2]; } x += q.size[0] + 5; return { P, T, ink: K }; }); // side by side, each standing on the bed
+}
 
 const handlers = {
   async load(q) {
@@ -54,9 +68,10 @@ const handlers = {
     const w = C.weld(soup), M = q.xform;
     if (!w.T.length) throw new Error('This file has no usable triangles.');
     if (M) for (let i = 0; i < w.P.length; i += 3) { const x = w.P[i], y = w.P[i + 1], z = w.P[i + 2]; for (let k = 0; k < 3; k++) w.P[i + k] = M[k * 3] * x + M[k * 3 + 1] * y + M[k * 3 + 2] * z; }
-    make(w.P, w.T, q.angle); sendModel({ reason: q.reason, token: q.token });
+    make(w.P, w.T, q.angle); if (q.cuts && q.cuts.length) try { await recut(q.cuts, q.angle); } catch (e) { model = base; post({ type: 'error', during: 'cuts', token: q.token, message: e.message }); } sendModel({ reason: q.reason, token: q.token });
   },
-  xform(q) { const P = model.P, M = q.m; for (let i = 0; i < P.length; i += 3) { const x = P[i], y = P[i + 1], z = P[i + 2]; for (let k = 0; k < 3; k++) P[i + k] = M[k * 3] * x + M[k * 3 + 1] * y + M[k * 3 + 2] * z; } make(P, model.T, q.angle); sendModel({ reason: 'xform', token: q.token }); },
+  async cuts(q) { await recut(q.cuts, q.angle); sendModel({ reason: 'cuts', token: q.token }); },
+  async xform(q) { const P = base.P, M = q.m; for (let i = 0; i < P.length; i += 3) { const x = P[i], y = P[i + 1], z = P[i + 2]; for (let k = 0; k < 3; k++) P[i + k] = M[k * 3] * x + M[k * 3 + 1] * y + M[k * 3 + 2] * z; } make(P, base.T, q.angle); await recut(q.cuts, q.angle); sendModel({ reason: 'xform', token: q.token }); },
   segment(q) { pick = plan = null; C.segment(model, q.angle); sendModel({ reason: 'segment', token: q.token }); },
   image(q) { images.set(q.key, { w: q.w, h: q.h, l: q.l, a: q.a }); },
   pick(q) { pick = q.pick; },
@@ -66,7 +81,7 @@ const handlers = {
   },
   build(q) {
     const t0 = performance.now(), b = C.build(model, job(q), { target: q.target, cap: q.cap }), g = C.display(model, b, q.palette, pick), box = C.bounds(b.P);
-    post({ type: 'preview', id: q.id, token: q.token, ...g, stats: { nt: b.nt, touched: b.touched, folded: b.folded, capped: b.capped, box, volume: C.volume(b.P, b.T), target: q.target, ms: performance.now() - t0 } }, [g.pos.buffer, g.nor.buffer, g.col.buffer, g.idx.buffer, g.reg.buffer]);
+    post({ type: 'preview', id: q.id, token: q.token, ...g, stats: { nt: b.nt, touched: b.touched, folded: b.folded, capped: b.capped, box, volume: C.volume(b.P, b.T), target: q.target, ms: performance.now() - t0 } }, [g.pos.buffer, g.nor.buffer, g.col.buffer, g.idx.buffer, g.reg.buffer, ...(g.bod ? [g.bod.buffer] : [])]);
   },
   thin(q) { post({ type: 'thin', id: q.id, token: q.token, values: q.zones.map(i => C.thinnest(model, q.sel, i)) }); },
   async export(q) {
@@ -77,8 +92,8 @@ const handlers = {
     let used = []; // only colors that really appear, each once, in order: bare model, then the textures
     if (b.ink) { const seen = new Uint8Array(q.inks.length); for (const k of b.ink) seen[k] = 1; const list = [], to = q.inks.map((c, i) => { if (!seen[i]) return 0; let j = list.indexOf(c); if (j < 0) j = list.push(c) - 1; return j; }); used = [list, b.ink.map(k => to[k])]; }
     post({ type: 'progress', text: 'Writing the file' });
-    const blob = q.format === 'stl' ? MeshIO.writeSTL(m) : q.format === '3mf' ? await MeshIO.write3MF(m, ...used) : await MeshIO.writeOBJ(m, q.name);
-    post({ type: 'exported', blob, nt: b.nt, open: c.open, tangled: c.tangled, capped: b.capped, box: C.bounds(b.P), colors: used[0] });
+    const list = pieces(b, used[1]), blob = q.format === 'stl' ? list.length > 1 ? await MeshIO.writeSTLs(list, q.name) : MeshIO.writeSTL(m) : q.format === '3mf' ? await MeshIO.write3MF(list, used[0]) : await MeshIO.writeOBJ(list, q.name);
+    post({ type: 'exported', blob, pieces: list.length, nt: b.nt, open: c.open, tangled: c.tangled, capped: b.capped, box: C.bounds(b.P), colors: used[0] });
   },
 };
 let queue = Promise.resolve();

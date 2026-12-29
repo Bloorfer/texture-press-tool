@@ -6,7 +6,7 @@ A tool for adding textures and color to 3D models. Open an STL, OBJ or 3MF file,
 
 ## Download
 
-**[Get Texture-Press.html](https://github.com/Bloorfer/texture-press/blob/main/Texture-Press.html)** (about 1 MB), then click the **Download raw file** button (a down arrow) at the top right of the file. This page always has the newest version.
+**[Get Texture-Press.html](https://github.com/Bloorfer/texture-press/blob/main/Texture-Press.html)** (about 2 MB), then click the **Download raw file** button (a down arrow) at the top right of the file. This page always has the newest version.
 
 Double-click the file to open it in your browser. There is nothing to install, it works without internet, and your models never leave your computer. It has been tested in Chrome's engine; other browsers may work too.
 
@@ -17,6 +17,7 @@ To update, download it again and replace the old file. The version number is at 
 - **Patterns:** knurls, hex, leather, wood, bark, scales, brick, carbon fiber, crystals and more. Natural ones can be shuffled so no two parts match.
 - **Your own image or text**, on one line or several.
 - **Choose where it goes:** click faces, paint with a brush, or split a smooth model into parts.
+- **Cut and joints:** cut a model into parts, or turn a solid model into a flexi with hinges or linked rings that print in one piece.
 - **Color:** one color for the model and one for each texture, saved in 3MF files for multicolor printing.
 - **Print check:** warns about detail too fine for your nozzle, thin walls and more.
 
@@ -27,6 +28,14 @@ To update, download it again and replace the old file. The version number is at 
 - If the pattern points the wrong way, use **Flip 180°** under Shape.
 - STL files cannot hold color. Save as 3MF, and set up your filaments in the slicer before opening the file.
 - For Fusion 360 and other CAD programs, export an STL or 3MF first.
+
+## Making a flexi
+
+1. Press **Cut** and drag a line across the model where it should bend. Repeat for each joint.
+2. Use **Try it** to see how it moves, and read the notes under it. Click a number to change just that joint.
+3. Print it flat, without supports.
+
+Joints bend side to side, so the model has to lie on the bed. The gap follows the **Nozzle** setting. Printers differ, so first print the **Joint gap test** from the Samples list: it has four joints, each with a wider gap, numbered by the notches to their right. Use the smallest gap that moves freely.
 
 ## Something wrong?
 

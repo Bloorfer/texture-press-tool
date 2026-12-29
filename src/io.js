@@ -55,7 +55,7 @@ async function zip(files) {
     const cs = new CompressionStream('deflate-raw'), w = cs.writable.getWriter();
     const reading = new Response(cs.readable).blob();
     let crc = 0xffffffff, size = 0;
-    for (const s of f.chunks) { const b = te.encode(s); crc = crcStep(crc, b); size += b.length; await w.ready; w.write(b); }
+    for (const s of f.chunks) { const b = typeof s === 'string' ? te.encode(s) : s; crc = crcStep(crc, b); size += b.length; await w.ready; w.write(b); }
     await w.close();
     const body = await reading, name = te.encode(f.name);
     crc = (crc ^ 0xffffffff) >>> 0;
@@ -181,6 +181,7 @@ async function read(buf, name) {
 }
 
 /* ---------- writers: m = {P, T} ---------- */
+async function writeSTLs(list, name) { return zip(await Promise.all(list.map(async (m, i) => ({ name: `${name}-part-${i + 1}.stl`, chunks: [new Uint8Array(await writeSTL(m).arrayBuffer())] })))); }
 function writeSTL(m) {
   const { P, T } = m, n = T.length / 3, buf = new ArrayBuffer(84 + n * 50), dv = new DataView(buf);
   new Uint8Array(buf).set(new TextEncoder().encode('Texture Press binary STL, millimetres'));
@@ -204,25 +205,25 @@ function* join(...its) { for (const it of its) yield* it; }
 // colors: ['#rrggbb', ...], ink: the color number of each triangle. Slicers disagree on how a painted model is stored, so it is written
 // three ways: the standard color group (Bambu Studio), paint_color (OrcaSlicer) and slic3rpe:mmu_segmentation (PrusaSlicer).
 const PAINT = ['4', '8', '0C', '1C', '2C', '3C', '4C', '5C', '6C', '7C', '8C', '9C', 'AC', 'BC', 'CC', 'DC'];
-function write3MF(m, colors, ink) {
-  const { P, T } = m, on = colors && colors.length > 1, any = colors && colors.length > 0;
+function write3MF(list, colors) { // list: [{P, T, ink}], one object in the slicer each
+  const on = colors && colors.length > 1, any = colors && colors.length > 0;
   const tail = any ? colors.map((_, i) => i ? ` pid="2" p1="${i}" paint_color="${PAINT[i]}" slic3rpe:mmu_segmentation="${PAINT[i]}"` : ' pid="2" p1="0"') : null;
   const ns = any ? ' xmlns:m="http://schemas.microsoft.com/3dmanufacturing/material/2015/02" xmlns:slic3rpe="http://schemas.slic3r.org/3mf/2017/06"' : '';
   const group = any ? '<m:colorgroup id="2">' + colors.map(c => `<m:color color="${c.toUpperCase()}FF"/>`).join('') + '</m:colorgroup>' : '';
   return zip([
     { name: '[Content_Types].xml', chunks: ['<?xml version="1.0" encoding="UTF-8"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/></Types>'] },
     { name: '_rels/.rels', chunks: ['<?xml version="1.0" encoding="UTF-8"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>'] },
-    { name: '3D/3dmodel.model', chunks: join(
-      lines(P.length / 3, i => `<vertex x="${f(P[i * 3])}" y="${f(P[i * 3 + 1])}" z="${f(P[i * 3 + 2])}"/>`, `<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"${ns}><metadata name="Application">Texture Press</metadata><resources>${group}<object id="1" type="model"${any ? ' pid="2" pindex="0"' : ''}><mesh><vertices>`, '</vertices>'),
-      lines(T.length / 3, i => `<triangle v1="${T[i * 3]}" v2="${T[i * 3 + 1]}" v3="${T[i * 3 + 2]}"${any ? tail[on ? ink[i] : 0] : ''}/>`, '<triangles>', '</triangles></mesh></object></resources><build><item objectid="1"/></build></model>')) },
+    { name: '3D/3dmodel.model', chunks: join([`<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"${ns}><metadata name="Application">Texture Press</metadata><resources>${group}`], ...list.map(({ P, T, ink }, n) => join(
+      lines(P.length / 3, i => `<vertex x="${f(P[i * 3])}" y="${f(P[i * 3 + 1])}" z="${f(P[i * 3 + 2])}"/>`, `<object id="${n ? n + 2 : 1}" type="model"${any ? ' pid="2" pindex="0"' : ''}><mesh><vertices>`, '</vertices>'),
+      lines(T.length / 3, i => `<triangle v1="${T[i * 3]}" v2="${T[i * 3 + 1]}" v3="${T[i * 3 + 2]}"${any ? tail[on ? ink[i] : 0] : ''}/>`, '<triangles>', '</triangles></mesh></object>'))), [`</resources><build>${list.map((_, n) => `<item objectid="${n ? n + 2 : 1}"/>`).join('')}</build></model>`]) },
   ]);
 }
-function writeOBJ(m, name) {
-  const { P, T } = m;
-  return zip([{ name: name + '.obj', chunks: join(
-    lines(P.length / 3, i => `v ${f(P[i * 3])} ${f(P[i * 3 + 1])} ${f(P[i * 3 + 2])}\n`, '# Texture Press, millimetres\n', ''),
-    lines(T.length / 3, i => `f ${T[i * 3] + 1} ${T[i * 3 + 1] + 1} ${T[i * 3 + 2] + 1}\n`, '', '')) }]);
+function writeOBJ(list, name) {
+  let at = 1;
+  return zip([{ name: name + '.obj', chunks: join(['# Texture Press, millimetres\n'], ...list.map(({ P, T }, n) => { const o = at; at += P.length / 3; return join(
+    lines(P.length / 3, i => `v ${f(P[i * 3])} ${f(P[i * 3 + 1])} ${f(P[i * 3 + 2])}\n`, list.length > 1 ? `o part-${n + 1}\n` : '', ''),
+    lines(T.length / 3, i => `f ${T[i * 3] + o} ${T[i * 3 + 1] + o} ${T[i * 3 + 2] + o}\n`, '', '')); })) }]);
 }
 
-root.MeshIO = { read, writeSTL, write3MF, writeOBJ };
+root.MeshIO = { read, writeSTL, writeSTLs, write3MF, writeOBJ };
 })(typeof self !== 'undefined' ? self : globalThis);

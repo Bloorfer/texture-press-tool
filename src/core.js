@@ -367,9 +367,10 @@ function field(m, job, target) {
 
   let zoneAt = 0, others = 0; // set by weight()
   const oz = new Int32Array(zones.length), ot = new Int32Array(zones.length), os = new Float64Array(zones.length), og = new Float64Array(zones.length); // other textures here: zone, triangle, share, strength
-  const trim = (z, g, nz) => { if (z.edges) g *= fade(dSharp, z.border); if (z.undersides) g *= clamp((nz + 0.72) / 0.12, 0, 1); return g; };
+  const trim = (z, g, nz) => { if (m.joint && strokes.length) g *= fade(dSel, 0.5); if (z.edges) g *= fade(dSharp, z.border); if (z.undersides) g *= clamp((nz + 0.72) / 0.12, 0, 1); return g; };
   let own = 1; // share of the main texture; the largest one here
   function weight(x, y, w, t, nx, ny, nz) {
+    if (m.joint && m.joint[t]) { zoneAt = 0; others = 0; return 0; } // moving surfaces stay bare
     let k = sel[t]; dist(x, y, w, region[t], k); others = 0; own = 1;
     let g = k ? fade(dSel, Z[k].border) : 0;
     if (k) for (let j = 1; j < near.length; j++) if (near[j] < 1e8) { const d = sqrt(near[j]), b = max(Z[k].join, Z[j].join); if (d < b) { const q = d / b; oz[others] = j; ot[others] = nearT[j]; os[others] = 1 - q * q * (3 - 2 * q); og[others++] = fade(dSel, Z[j].border); } }
@@ -542,6 +543,9 @@ function refine(m, F, job, opt, tick) {
       const nx = N[p * 3], ny = N[p * 3 + 1], nz = N[p * 3 + 2];
       const ar = (U, V, W) => { const x1 = P[V * 3] - P[U * 3], y1 = P[V * 3 + 1] - P[U * 3 + 1], z1 = P[V * 3 + 2] - P[U * 3 + 2], x2 = P[W * 3] - P[U * 3], y2 = P[W * 3 + 1] - P[U * 3 + 1], z2 = P[W * 3 + 2] - P[U * 3 + 2]; return (y1 * z2 - z1 * y2) * nx + (z1 * x2 - x1 * z2) * ny + (x1 * y2 - y1 * x2) * nz; };
       if (ar(C, Q, B) <= 1e-12 || ar(Q, C, A) <= 1e-12) continue;
+      let u = s, via = te[s * 3 + (i + 1) % 3], taken = false; // walk around C: if C and Q already share an edge, a second one would tangle the mesh
+      for (let n = 0; n < 200 && count[via] === 2; n++) { u = t0[via] === u ? t1[via] : t0[via]; if (u === s) break; let c = 0; while (T[u * 3 + c] !== C) c++; if (T[u * 3 + (c + 1) % 3] === Q || T[u * 3 + (c + 2) % 3] === Q) { taken = true; break; } via = te[u * 3 + c] === via ? te[u * 3 + (c + 2) % 3] : te[u * 3 + c]; }
+      if (taken) continue;
       const eBC = te[s * 3 + (i + 1) % 3], eCA = te[s * 3 + (i + 2) % 3], eAQ = te[t * 3 + (j + 1) % 3], eQB = te[t * 3 + (j + 2) % 3];
       T[s * 3] = C; T[s * 3 + 1] = Q; T[s * 3 + 2] = B; te[s * 3] = e; te[s * 3 + 1] = eQB; te[s * 3 + 2] = eBC;
       T[t * 3] = Q; T[t * 3 + 1] = C; T[t * 3 + 2] = A; te[t * 3] = e; te[t * 3 + 1] = eCA; te[t * 3 + 2] = eAQ;
@@ -594,7 +598,7 @@ function display(m, b, palette, pick) {
     let z, c; const o = par[i]; if (paint) { const q = F.normalAt(base[v], base[v + 1], base[v + 2], o); F.push(base[v], base[v + 1], base[v + 2], o, q[0], q[1], q[2]); const k = F.ink(); z = (k + 1) >> 1; c = palette[k]; } else if (st) { const q = F.normalAt(base[v], base[v + 1], base[v + 2], o); F.weight(base[v], base[v + 1], base[v + 2], o, q[0], q[1], q[2]); z = F.zone() || (b.job.sel[o] && !strokeErased(F.strokes, F.SG, base[v], base[v + 1], base[v + 2], q[0], q[1], q[2]) ? b.job.sel[o] : 0); } else z = b.job.sel[o];
     c = c || palette[z ? 2 * z - 1 : 0]; const q = z ? F.Z[z] : null, h = q && !q.flat ? H[src[i]] / q.depth + (q.mode === 'raise' ? 0 : q.mode === 'cut' ? 1 : 0.5) : 1, s = q && !q.flat ? paint ? 0.78 + 0.22 * clamp(h, 0, 1) : 0.6 + 0.4 * clamp(h, 0, 1) : 1; // valleys are drawn darker
     col[i * 4] = c[0] * s; col[i * 4 + 1] = c[1] * s; col[i * 4 + 2] = c[2] * s; col[i * 4 + 3] = q && q.crisp ? 0 : 255; } // alpha 0 asks the page to draw flat facets
-  return { pos, nor, col, idx, reg: Float32Array.from(par, o => area[o]) };
+  return { pos, nor, col, idx, reg: Float32Array.from(par, o => area[o]), bod: m.body ? Uint16Array.from(par, o => m.body[o]) : null };
 }
 function strokeErased(S, G, x, y, z, nx, ny, nz) { let gone = false; const c = G.cellOf(x, y, z); if (c < 0) return false; for (let i = G.count[c]; i < G.count[c + 1]; i++) { const s = S[G.list[i]]; if (hypot(x - s.x, y - s.y, z - s.z) < s.r * 0.85 && nx * s.n[0] + ny * s.n[1] + nz * s.n[2] > 0.1) gone = !s.k; } return gone; }
 
@@ -631,6 +635,7 @@ const samples = {
   box: () => extrude(rrect(70, 46, 6), 26, 1.2),
   vase: () => { const o = [], i = [], N = 60; for (let k = 0; k <= N; k++) { const t = k / N, r = 20 + 9 * sin(t * PI * 1.15 + 0.25) - 5 * t + 5 * max(0, t - 0.8) ** 1.5 * 6; o.push([r, t * 90]); if (t > 0.03) i.push([r - 2.4, t * 90]); } return lathe([[0, 0], ...o, ...i.reverse(), [0, i[i.length - 1][1]]], 144); },
   ball: () => { const o = []; for (let k = 0; k <= 48; k++) { const a = k / 48 * PI; o.push([k && k < 48 ? 22 * sin(a) : 0, 22 - 22 * cos(a)]); } return lathe(o, 96); },
+  gaptest: () => { const nick = x => [-1.2, -0.05, 1.2].map((d, i) => [x + d, i === 1 ? -6.4 : -8]), xs = [-24, -1.7, 1.7, 20.6, 24, 27.4, 41.5, 44.9, 48.3, 51.7]; return extrude([[-55, -8], ...xs.flatMap(nick), [55, -8], [55, 8], [-55, 8]], 9, 0); }, // 1 to 4 notches to the right of each joint
   tile: () => extrude(rrect(60, 60, 0.01, 1).filter((_, i) => i % 2 === 0), 5),
 };
 

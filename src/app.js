@@ -11,25 +11,25 @@ const CAP = 3e6;
 
 /* ---------- state ---------- */
 const newZone = (id = 'diamond', scale = 1) => { const p = P.get(id); return { src: { kind: 'pattern', id }, size: +(p.size * scale).toFixed(2), depth: p.depth, mode: 'raise', angle: 0, soft: 0, seed: 0, invert: false, dx: 0, dy: 0, wrap: 'auto', axis: 'auto', border: 0.8, blend: true, edges: true, undersides: false, repeat: 'once', stamp: null, color: null, low: null, two: false, level: 0.5 }; };
-let S = { zones: [newZone()], on: 0, sel: new Uint8Array(0), strokes: [], angleTol: 32, pick: null, paint: false, base: '#d8d5dc' }; // everything undo covers. pick: areas made by splitting faces
+let S = { zones: [newZone()], on: 0, sel: new Uint8Array(0), strokes: [], angleTol: 32, pick: null, paint: false, base: '#d8d5dc', cuts: [] }; // everything undo covers. cuts: parts and joints, see joints.js. pick: areas made by splitting faces
 let doc = { name: 'knob', sample: 'knob', buf: null, xform: null };                          // the open model
-let prefs = { quality: 0.4, format: 'stl', nozzle: 0.4 };
+let prefs = { quality: 0.4, format: 'stl', nozzle: 0.4, cut: {} };
 const images = new Map(); // key -> {w, h, l, a, thumb}
 let model = null, token = 0, tool = 'face', sub = false, hover = -1, scale = 1;
 const zone = () => S.zones[S.on];
 const roll = id => P.get(id).random ? 1 + Math.floor(Math.random() * 9999) : 0; // a version number for patterns that have versions
 
 const undoStack = [], redoStack = [];
-const snap = () => ({ zones: structuredClone(S.zones), on: S.on, sel: S.sel, strokes: S.strokes, angleTol: S.angleTol, pick: S.pick, paint: S.paint, base: S.base });
+const snap = () => ({ zones: structuredClone(S.zones), on: S.on, sel: S.sel, strokes: S.strokes, angleTol: S.angleTol, pick: S.pick, paint: S.paint, base: S.base, cuts: S.cuts });
 const areaOf = t => S.pick ? S.pick[t] : model.region[t]; // what one click takes
 let lastTag = '', lastAt = 0;
 function edit(fn, tag = '', more = false) { // more: always part of the step before // sel and strokes are replaced, never changed in place
-  const now = performance.now();
+  if (recut) return; const now = performance.now();
   if (!(tag && tag === lastTag && (more || now - lastAt < 1200))) { undoStack.push(snap()); if (undoStack.length > 80) undoStack.shift(); }
   lastTag = tag; lastAt = now; redoStack.length = 0;
   fn(); changed();
 }
-function step(from, to) { if (!from.length) return; to.push(snap()); const s = from.pop(), seg = s.angleTol !== S.angleTol; S = s; lastTag = ''; cutting = null; if (seg) send({ type: 'segment', angle: S.angleTol }); changed(); }
+function step(from, to) { if (!from.length || recut) return; to.push(snap()); const s = from.pop(), seg = s.angleTol !== S.angleTol, cut = JSON.stringify(s.cuts) !== JSON.stringify(S.cuts); S = s; lastTag = ''; cutting = null; if (cut) return startCut(false); if (seg) send({ type: 'segment', angle: S.angleTol }); changed(); }
 $('undo').onclick = () => step(undoStack, redoStack);
 $('redo').onclick = () => step(redoStack, undoStack);
 
@@ -48,6 +48,7 @@ worker.onmessage = ({ data: m }) => {
   else if (m.type === 'error') {
     busy(''); console.error(m.during, m.message);
     if (m.during === 'build') { flying = 0; hint(m.message); pump(); }
+    else if (m.during === 'cuts') { if (recut) { S = recut.was; recut = null; nextCuts = null; undoStack.pop(); changed(); } else if (S.cuts.length || pendingState?.cuts?.length) { if (pendingState) pendingState = { ...pendingState, cuts: [], sel: [] }; } hint(m.message); $('cAbout').textContent = m.message; }
     else if (m.during === 'export') { exporting = false; $('export').disabled = false; $('est').textContent = m.message; }
     else if (m.during === 'load') { hint(m.message); if (prevDoc) { doc = prevDoc.doc; S = prevDoc.S; token = prevDoc.token; prevDoc = null;  } }
   }
@@ -59,7 +60,7 @@ function covered() { const a = new Float64Array(S.zones.length + 1); if (model) 
 let area = { a: [0], sum: 0 };
 const targetFor = budget => max(prefs.quality, sqrt(area.sum / (0.433 * budget)));
 function pump() {
-  if (flying || !queued || !model || exporting) return;
+  if (flying || !queued || !model || exporting || recut) return;
   queued = false; flying = 1;
   const budget = dragging ? 110e3 : 650e3;
   syncPick(); send({ type: 'build', id: ++buildId, ...plain(), target: targetFor(budget), cap: max(model.nt * 1.3, budget * 1.6), palette: S.paint ? inks().map(rgb) : [[186, 182, 192], ...COLORS.flatMap(c => [c, c])] });
@@ -67,7 +68,7 @@ function pump() {
 }
 let settle = 0;
 function changed() {
-  stale();
+  stale(); if (recut) return;
   area = covered(); queued = true; render(); pump(); clearTimeout(settle);
   settle = setTimeout(() => { checkThin(); save(); }, 500);
 }
@@ -81,7 +82,7 @@ function checkThin() {
 let prevDoc = null, pendingState = null;
 function openDoc(d, state = null) {
   prevDoc = model ? { doc, S, token } : null; doc = d; pendingState = state; token++; busy('Opening ' + d.name);
-  send({ type: 'load', reason: 'open', name: d.name, sample: d.sample, buf: d.buf, xform: d.xform, angle: state ? state.angleTol : 32 });
+  send({ type: 'load', reason: 'open', name: d.name, sample: d.sample, buf: d.buf, xform: d.xform, cuts: state?.cuts, angle: state ? state.angleTol : 32 });
 }
 async function openFile(f) {
   if (!f) return;
@@ -97,8 +98,9 @@ addEventListener('dragleave', () => { if (--depth <= 0) { depth = 0; $('drop').h
 addEventListener('dragover', e => e.preventDefault());
 addEventListener('drop', e => { e.preventDefault(); depth = 0; $('drop').hidden = true; openFile(e.dataTransfer.files[0]); });
 
-const areaSel = (a, k, base) => { const out = base.slice(); for (let t = 0; t < out.length; t++) if (areaOf(t) === a) out[t] = k; return out; };
-const regionSel = (test, k, base) => { const out = base ? base.slice() : new Uint8Array(model.nt); for (let t = 0; t < out.length; t++) if (test(model.region[t], t)) out[t] = k; return out; };
+const made = t => !!model.src && model.src[t] < 0; // a surface made by a cut: it stays bare so that joints move
+const areaSel = (a, k, base) => { const out = base.slice(); for (let t = 0; t < out.length; t++) if (areaOf(t) === a && !made(t)) out[t] = k; return out; };
+const regionSel = (test, k, base) => { const out = base ? base.slice() : new Uint8Array(model.nt); for (let t = 0; t < out.length; t++) if (test(model.region[t], t) && !made(t)) out[t] = k; return out; };
 const onBase = t => model.normal[t * 3 + 2] < -0.9 && model.regions[model.region[t]].c?.[2] < model.box.lo[2] + model.box.size[2] * 0.02;
 function markHoles() { // closed walls that face their own middle: bores, screw holes, the inside of a vase
   const f = new Float64Array(model.regions.length), p = model.pos, n = model.normal;
@@ -106,15 +108,15 @@ function markHoles() { // closed walls that face their own middle: bores, screw 
   model.regions.forEach((R, i) => { R.hole = !!R.closed && f[i] < 0; });
 }
 function gotModel(m) {
-  const first = m.reason === 'open'; model = m; busy(''); prevDoc = null; hover = -1; sentPick = null; cutting = null; joinTo = -1;
+  const first = m.reason === 'open', done = recut; if (done && done.remap && !first) carry(done, m); recut = null; model = m; busy(''); prevDoc = null; rest = null; moved = 0; $('move').value = 0; hover = -1; sentPick = null; cutting = null; joinTo = -1;
   buildPicker(); markHoles();
   if (first) {
     undoStack.length = redoStack.length = 0; thinKey = '';
     const big = max(...m.box.size); scale = clamp(big / 45, 0.35, 4);
-    if (pendingState && pendingState.sel.length === m.nt) S = { pick: null, paint: false, base: '#d8d5dc', ...pendingState };
+    if (pendingState && pendingState.sel.length === m.nt) S = { pick: null, paint: false, base: '#d8d5dc', cuts: [], ...pendingState };
     else {
       const id = S.zones[0].src.kind === 'pattern' ? S.zones[0].src.id : 'diamond';
-      S = { zones: [{ ...newZone(id, clamp(scale, 0.6, 2)), seed: roll(id) }], on: 0, sel: new Uint8Array(m.nt), strokes: [], angleTol: 32, pick: null, paint: S.paint, base: S.base }; suit(S.zones[0]);
+      S = { zones: [{ ...newZone(id, clamp(scale, 0.6, 2)), seed: roll(id) }], on: 0, sel: new Uint8Array(m.nt), strokes: [], angleTol: 32, pick: null, paint: S.paint, base: S.base, cuts: [] }; picked = -1; suit(S.zones[0]);
       const face = m.regions.map((r, i) => [r.area * (r.n[2] < -0.9 ? 0.05 : r.hole ? 0.05 : r.kind === 'plane' && r.n[2] > 0.9 ? 0.6 : 1), i]).sort((a, b) => b[0] - a[0])[0][1];
       S.sel = m.regions.length < 2 ? regionSel(() => true, 1) : regionSel(r => r === face, 1);
       if (doc.sample === 'knob') { // show two textures at work
@@ -122,9 +124,12 @@ function gotModel(m) {
         const top = m.regions.map((r, i) => [r.kind === 'plane' ? r.c[2] : -1e9, i]).sort((a, b) => b[0] - a[0])[0][1]; S.sel = regionSel(r => r === top, 2, S.sel);
       }
     }
+    if (doc.sample === 'gaptest' && !pendingState) { S.sel = new Uint8Array(m.nt); const n = prefs.nozzle; setTimeout(() => { setTool('cut'); changeCuts(() => [0.5, 0.75, 1, 1.25].map((q, i) => ({ p: [-36 + i * 24, 0, 9], n: [1, 0, 0], kind: 'hinge', gap: max(0.15, round(n * q * 20) / 20), size: 0.4, bend: 25, flip: false, noz: n }))); hint('Print this strip flat, then see which joints move freely. The notches to the right of a joint are its number; 1 is the tightest.'); }); }
     pendingState = null; frameView(); const cards = $('swatches'); cards.scrollTop = 0;
     hint(m.box.size.every(s => s < 7) ? 'This model is tiny. If it was drawn in inches or metres, set File units under Model size and turn.' : lumpy() ? 'Most of this model is one smooth face. Press Split to divide it into parts.' : 'Click a face to texture it. Drag to turn.');
   } else if (m.reason === 'xform') frameView();
+  if (S.sel.length !== m.nt) { S.sel = new Uint8Array(m.nt); S.pick = null; }
+  if (nextCuts) { const c = nextCuts; nextCuts = null; if (JSON.stringify(c) !== JSON.stringify(S.cuts)) { const was = snap(); S = { ...S, cuts: c }; startCut(true, was); return; } }
   $('name').textContent = doc.sample ? doc.name[0].toUpperCase() + doc.name.slice(1) + ' (sample)' : doc.name;
   changed();
 }
@@ -173,7 +178,7 @@ new ResizeObserver(resize).observe($('stage')); resize();
   const c = world.userData.center || orbit.target, R = world.userData.r || r; // light rakes in from the upper left of the view, so relief always shows
   key.target.position.copy(c); key.position.copy(c).addScaledVector(right, -R * 2.4).addScaledVector(up, R * 1.75).addScaledVector(back, R * 0.8);
   rim.target.position.copy(c); rim.position.copy(c).addScaledVector(right, R * 2).addScaledVector(up, R * 0.5).addScaledVector(back, R * 0.6);
-  gl.render(scene, cam);
+  gl.render(scene, cam); placeMarks();
 })();
 
 function frameView(dir) {
@@ -197,7 +202,7 @@ function buildPicker() {
 function showPreview(m) {
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(m.pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(m.nor, 3)); g.setAttribute('color', new THREE.BufferAttribute(m.col, 4, true)); g.setAttribute('reg', new THREE.BufferAttribute(m.reg, 1)); g.setIndex(new THREE.BufferAttribute(m.idx, 1));
   { const c = m.col; for (let i = 0; i < c.length; i++) if (i % 4 < 3) c[i] = LIN[c[i]]; }
-  mesh.geometry.dispose(); mesh.geometry = wire.geometry = g; if (!painting) dabs.count = 0;
+  mesh.geometry.dispose(); mesh.geometry = wire.geometry = g; rest = m.bod ? { pos: m.pos.slice(), nor: m.nor.slice(), bod: m.bod } : null; if (moved) setMove(moved); if (!painting) dabs.count = 0;
   stats = m.stats; if (!queued && !exporting) busy(''); redraw(); readout(); issues(); estimate();
   document.documentElement.dataset.ready = m.id;
 }
@@ -213,12 +218,14 @@ function hit(x, y, ndc) {
   return { t, r: areaOf(t), face: model.region[t], p: [p.x, p.y, p.z], n: [model.normal[t * 3], model.normal[t * 3 + 1], model.normal[t * 3 + 2]] };
 }
 const brushR = () => { const d = hypot(...model.box.size); return d * 0.008 * 30 ** ($('brush').value / 100); };
-function setHover(r) { if (r !== hover) { hover = uHover.value = r; redraw(); } }
+function setHover(r) { if (tool === 'cut') r = -1; if (r !== hover) { hover = uHover.value = r; redraw(); } }
 function moveRing(h) { ring.visible = tool === 'brush' && !!h; if (ring.visible) { ring.position.set(...h.p); ring.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), new THREE.Vector3(...h.n)); ring.scale.setScalar(brushR()); ring.material.color.set(sub ? 0x1f1b24 : css(COLORS[S.on])); } redraw(); }
 let down = null, painting = false, dabbed = null;
 canvas.addEventListener('pointerdown', e => {
   if (e.button) return; const h = hit(e.clientX, e.clientY); down = { x: e.clientX, y: e.clientY, moved: false, h };
-  if (tool === 'split' && how === 'line' && h && e.isPrimary) { line = { h, x: e.clientX, y: e.clientY }; orbit.enabled = false; canvas.setPointerCapture(e.pointerId); }
+  if (tool === 'cut' && h && moved) setMove(0);
+  const near = tool === 'cut' && !h && e.button === 0 && [30, 60].some(d => [0, 1, 2, 3, 4, 5, 6, 7].some(a => hit(e.clientX + d * Math.cos(a * 0.7854), e.clientY + d * Math.sin(a * 0.7854)))); // a cut may start just beside the model
+  if ((near || (tool === 'cut' && h) || (tool === 'split' && how === 'line' && h)) && e.isPrimary) { line = { h, x: e.clientX, y: e.clientY }; orbit.enabled = false; canvas.setPointerCapture(e.pointerId); }
   if (tool === 'brush' && h && e.isPrimary) { painting = true; dabbed = []; orbit.enabled = false; canvas.setPointerCapture(e.pointerId); dab(h, e.shiftKey); }
 }, true);
 canvas.addEventListener('pointermove', e => {
@@ -239,6 +246,7 @@ const endPaint = () => { painting = false; orbit.enabled = true; if (dabbed?.len
 canvas.addEventListener('pointerup', e => {
   const d = down; down = null; if (line) return endLine(e); if (painting) return endPaint();
   if (!d || d.moved || !d.h || e.button) return; const h = d.h;
+  if (tool === 'cut') return;
   if (tool === 'place') return placeAt(h);
   if (tool === 'split') return splitAt(h);
   if (tool !== 'face') return;
@@ -247,9 +255,10 @@ canvas.addEventListener('pointerup', e => {
 });
 canvas.addEventListener('pointercancel', () => { down = null; if (line) { line = null; orbit.enabled = true; $('cutLine').toggleAttribute('hidden', true); } if (painting) endPaint(); });
 
-function setTool(t) { tool = t; joinTo = -1; $('splitBar').hidden = t !== 'split'; $('mAdd').hidden = $('mSub').hidden = t === 'split'; showOrig(false); if (t === 'split') paintAreas(); for (const [id, v] of [['tFace', 'face'], ['tSplit', 'split'], ['tBrush', 'brush']]) $(id).setAttribute('aria-pressed', t === v); $('brushSize').hidden = t !== 'brush'; $('place').textContent = t === 'place' ? 'Now click a spot on the model' : 'Place it on the model';
-  hint(t === 'split' ? splitHint() : t === 'brush' ? 'Drag on the model to paint. Drag beside it to turn. Hold Shift to erase.' : t === 'place' ? 'Click where the middle should go.' : 'Click a face to texture it. Drag to turn.'); setHover(-1); ring.visible = false; redraw(); }
-$('tFace').onclick = $('splitDone').onclick = () => setTool('face'); $('tSplit').onclick = () => setTool('split'); $('tBrush').onclick = () => setTool('brush');
+function setTool(t) { tool = t; joinTo = -1; $('splitBar').hidden = t !== 'split'; $('mAdd').hidden = $('mSub').hidden = t === 'split' || t === 'cut'; $('cutBox').hidden = t !== 'cut'; $('panel').classList.toggle('cutting', t === 'cut'); if (t !== 'cut' && moved) setMove(0); if (t === 'cut') drawCuts(); showOrig(false); if (t === 'split') paintAreas(); for (const [id, v] of [['tFace', 'face'], ['tSplit', 'split'], ['tCut', 'cut'], ['tBrush', 'brush']]) $(id).setAttribute('aria-pressed', t === v); $('brushSize').hidden = t !== 'brush'; $('place').textContent = t === 'place' ? 'Now click a spot on the model' : 'Place it on the model';
+  hint(t === 'cut' ? cutHint() : t === 'split' ? splitHint() : t === 'brush' ? 'Drag on the model to paint. Drag beside it to turn. Hold Shift to erase.' : t === 'place' ? 'Click where the middle should go.' : 'Click a face to texture it. Drag to turn.'); setHover(-1); ring.visible = false; redraw(); }
+$('tFace').onclick = $('splitDone').onclick = () => setTool('face'); $('tSplit').onclick = () => setTool('split'); $('tBrush').onclick = () => setTool('brush'); $('cutDone').onclick = () => setTool('face');
+$('tCut').onclick = () => { if (tool !== 'cut' && model && !S.cuts.length) frameView([0, -0.001, 1]); setTool('cut'); }; // joints are drawn most easily from above
 const setSub = v => { sub = v; $('mAdd').setAttribute('aria-pressed', !v); $('mSub').setAttribute('aria-pressed', v); };
 $('mAdd').onclick = () => setSub(false); $('mSub').onclick = () => setSub(true);
 $('place').onclick = () => setTool(tool === 'place' ? 'face' : 'place');
@@ -267,7 +276,7 @@ function autoPlace() { // the middle of what is already covered, as seen now
 $('quick').onclick = e => { const q = e.target.dataset.q; if (!q || !model) return; const k = S.on + 1;
   edit(() => { if (q === 'none') { S.sel = S.sel.map(v => v === k ? 0 : v); S.strokes = S.strokes.filter(s => s.k !== k); return; }
     const nz = r => model.regions[r].n[2], side = r => { const R = model.regions[r]; return R.hole ? false : R.kind === 'plane' ? Math.abs(nz(r)) < 0.5 : R.closed ? true : Math.abs(nz(r)) < 0.7; };
-    S.strokes = q === 'all' ? [] : S.strokes; S.sel = S.sel.map((v, t) => { const r = model.region[t], yes = q === 'all' || (q === 'nobase' ? !onBase(t) : q === 'top' ? model.normal[t * 3 + 2] > 0.7 : side(r) && Math.abs(model.normal[t * 3 + 2]) < 0.9); return yes && (!v || v === k || S.zones.length === 1) ? k : v === k ? 0 : v; }); }); };
+    S.strokes = q === 'all' ? [] : S.strokes; S.sel = S.sel.map((v, t) => { if (made(t)) return 0; const r = model.region[t], yes = q === 'all' || (q === 'nobase' ? !onBase(t) : q === 'top' ? model.normal[t * 3 + 2] > 0.7 : side(r) && Math.abs(model.normal[t * 3 + 2]) < 0.9); return yes && (!v || v === k || S.zones.length === 1) ? k : v === k ? 0 : v; }); }); };
 
 /* ---------- panel ---------- */
 const hint = t => { $('hint').textContent = t; };
@@ -321,7 +330,7 @@ $('shuffle').onclick = () => setSeed(roll(zone().src.id));
 $('seed').onchange = e => { setSeed(clamp(round(+e.target.value) || 0, 0, 99999)); render(); };
 ctls.push(() => { const z = zone(), p = z.src.kind === 'pattern' && P.get(z.src.id), on = !!p && p.random, seed = z.seed || 0; $('version').hidden = !on; if (!on) return; if (document.activeElement !== $('seed')) $('seed').value = seed;
   const c = cards.get(p.id).lastElementChild; if ((c.dataset.seed || '0') !== String(seed)) { c.dataset.seed = seed; drawSwatch(c, p, [176, 171, 184], seed); } });
-$('nozzle').onchange = e => { prefs.nozzle = +e.target.value; issues(); save(); };
+$('nozzle').onchange = e => { prefs.nozzle = +e.target.value; if (S.cuts.length) changeCuts(c => c.map(q => ({ ...q, noz: prefs.nozzle }))); issues(); save(); };
 $('format').onchange = e => { prefs.format = e.target.value; estimate(); issues(); save(); };
 
 function render() {
@@ -342,7 +351,7 @@ function render() {
   for (const f of ctls) f();
   $('nozzle').value = String(prefs.nozzle); $('format').value = prefs.format; $('undo').disabled = !undoStack.length; $('redo').disabled = !redoStack.length;
   if (model) { const a = area.a[S.on + 1], brushed = S.strokes.some(s => s.k === S.on + 1); $('cover').textContent = a ? (a / 100).toFixed(a < 1000 ? 1 : 0) + ' cm²' + (brushed ? ' + brushed' : '') : brushed ? 'Brushed area' : 'Nothing chosen yet'; }
-  issues(); estimate();
+  issues(); estimate(); if (tool === 'cut') drawCuts();
 }
 function readout() { if (!model || !stats) return; const a = model.box.size, b = stats.box.size, t = s => s.map(x => +x.toFixed(1)).join(' × '); $('dims').textContent = t(a) === t(b) ? t(a) + ' mm' : t(a) + ' → ' + t(b) + ' mm'; }
 function issues() {
@@ -350,7 +359,8 @@ function issues() {
   if (model.open || model.tangled) add(1, `The original file is not a closed solid (${(model.open + model.tangled).toLocaleString()} bad edges). The texture will still work, but let your slicer repair the result.`);
   else add(0, 'Watertight: the mesh stays closed with this texture.');
   if (model.notes.length) add(0, 'Some faces in the file were inside out. They have been turned the right way.');
-  if (!area.sum) add(1, 'Nothing is covered yet. Click a face on the model.');
+  for (const [w, t] of cutNotes(true)) add(w, t);
+  if (!area.sum) add(S.cuts.length ? 0 : 1, S.cuts.length ? 'No texture yet. Click a face to add one.' : 'Nothing is covered yet. Click a face on the model.');
   else {
     if (z.src.kind === 'pattern') { const p = P.get(z.src.id), f = p.feat * z.size; if (flat); else if (f < noz * 0.99) { const need = Math.ceil(noz / p.feat * 10) / 10; add(1, `The finest detail is about ${fmt(f)} mm, thinner than a ${noz} mm nozzle can print.`, `Set size to ${need} mm`, () => edit(() => { zone().size = need; })); } else add(0, `Detail of about ${fmt(f)} mm suits a ${noz} mm nozzle.`); }
     if (S.paint) { const used = usedInks(); add(0, used.length < 2 ? 'Prints in one color.' : `Prints in ${used.length} colors.`); if (prefs.format !== '3mf' && used.length > 1) add(1, `${prefs.format.toUpperCase()} files cannot hold colors.`, 'Save as 3MF', () => { prefs.format = '3mf'; render(); save(); }); }
@@ -445,7 +455,7 @@ function drawLine(e) {
   for (const [k, v] of [['x1', line.x - r.left - dx * q], ['y1', line.y - r.top - dy * q], ['x2', line.x - r.left + dx * q], ['y2', line.y - r.top + dy * q]]) l.setAttribute(k, v); // the cut runs on past both ends
 }
 function endLine() {
-  const l = line; line = null; orbit.enabled = true; $('cutLine').toggleAttribute('hidden', true); if (l.x2 === undefined || hypot(l.x2 - l.x, l.y2 - l.y) < 12) return hint(splitHint());
+  const l = line; line = null; orbit.enabled = true; $('cutLine').toggleAttribute('hidden', true); if (tool === 'cut') return addCut(l); if (l.x2 === undefined || hypot(l.x2 - l.x, l.y2 - l.y) < 12) return hint(splitHint());
   const r = canvas.getBoundingClientRect(), at = (x, y) => new THREE.Vector3((x - r.left) / r.width * 2 - 1, 1 - (y - r.top) / r.height * 2, 0.5).unproject(cam).sub(cam.position), n = at(l.x, l.y).cross(at(l.x2, l.y2)).normalize(), o = world.worldToLocal(cam.position.clone()), p = model.pos;
   const tris = ownArea(l.h.r), id = fresh(picks()), next = Int32Array.from(picks()), side = i => (p[i] - o.x) * n.x + (p[i + 1] - o.y) * n.y + (p[i + 2] - o.z) * n.z; let a = 0, b = 0, torn = 0;
   for (const t of tris) { const s = [0, 3, 6].map(k => side(t * 9 + k)), up = s[0] + s[1] + s[2] > 0, w = model.area[t]; if (up) { next[t] = id; a += w; } else b += w; if (min(...s) < 0 && max(...s) > 0) torn += w; }
@@ -470,12 +480,94 @@ ctls.push(() => { const z = zone(), flat = z.src.id === 'plain', art = z.src.kin
   $('twoBox').hidden = flat || art; $('lowBox').hidden = flat || (!art && !z.two); $('levelBox').hidden = flat || art || !z.two; $('match').hidden = flat || art || (!z.mine && z.color === look(z)[0]);
   $('lowBox').lastElementChild.textContent = art ? 'Behind it' : 'Low parts'; const n = usedInks().length; $('inkNote').textContent = n > 1 ? `Your slicer needs ${n} filaments, in this order: model, then each texture. Set them up before opening the file.` : ''; });
 
+/* ---------- cutting into parts, and joints ---------- */
+var recut = null, nextCuts = null, picked = -1, moved = 0, rest = null; // recut: a cut being worked out. picked: the cut being changed, -1 = all of them
+const ABOUT = { hinge: 'A pin inside a ring. Bends side to side and prints in one piece.', rings: 'Two loops through each other. Moves loosely, like a chain, and leaves a wider gap.', pins: 'Makes two parts with matching holes, plus loose pins to glue in.', plain: 'Makes two parts with flat faces to glue.' };
+const isJoint = c => c.kind === 'hinge' || c.kind === 'rings', autoGap = n => max(0.3, round(n * 1.1 * 20) / 20);
+const cutHint = () => S.cuts.length ? 'Drag across the model to add another. Drag farther away to turn.' : 'Drag a line across the model where it should part. Drag farther away to turn.';
+const wish = () => ({ kind: 'hinge', gap: 0, size: 0.5, bend: 25, ...prefs.cut }), current = () => S.cuts[picked] || S.cuts[S.cuts.length - 1] || wish();
+function startCut(remap, was) { recut = { remap, old: model, sel: S.sel, pick: S.pick, was: was || snap() }; token++; hover = -1; busy(S.cuts.length ? 'Working out the joints' : 'Putting it back together'); send({ type: 'cuts', cuts: S.cuts, angle: S.angleTol }); render(); }
+function changeCuts(fn, tag = '') { // the model is cut again from the original each time, so any joint can be changed later
+  if (!model) return; if (recut) { nextCuts = fn(structuredClone(nextCuts || S.cuts)); return; }
+  const was = snap(), now = performance.now(); if (!(tag && tag === lastTag && now - lastAt < 2500)) { undoStack.push(was); if (undoStack.length > 80) undoStack.shift(); } lastTag = tag; lastAt = now; redoStack.length = 0;
+  S = { ...S, cuts: fn(structuredClone(S.cuts)) }; picked = min(picked, S.cuts.length - 1); startCut(true, was);
+}
+function carry({ old, sel, pick, ap }, m) { // textures and areas follow their triangles onto the cut model
+  const from = new Map(), mid = (p, t, f) => { const q = [0, 1, 2].map(k => (p[t * 9 + k] + p[t * 9 + 3 + k] + p[t * 9 + 6 + k]) / 3); return f ? f(q) : q; };
+  for (let t = 0; t < old.nt; t++) { const s = old.src ? old.src[t] : t; if (s < 0) continue; const l = from.get(s); if (l === undefined) from.set(s, t); else if (typeof l === 'number') from.set(s, [l, t]); else l.push(t); }
+  const to = new Int32Array(m.nt).fill(-1), back = new Map(); for (let t = 0; t < m.nt; t++) { const s = m.src ? m.src[t] : t; if (s < 0) continue; let l = from.get(s); if (l === undefined) continue; if (typeof l !== 'number') { const c = mid(m.pos, t); let b = l[0], bd = 1e9; for (const o of l) { const q = mid(old.pos, o, ap), d = hypot(q[0] - c[0], q[1] - c[1], q[2] - c[2]); if (d < bd) { bd = d; b = o; } } l = b; } to[t] = l; if (!back.has(l)) back.set(l, t); }
+  // skin that a removed or narrowed gap gives back takes after whatever is closest and faces the same way
+  const lost = []; for (let t = 0; t < m.nt; t++) if (to[t] < 0 && (!m.src || m.src[t] >= 0)) lost.push(t);
+  if (lost.length) { const nor = (p, t) => { const o = t * 9, a = [0, 1, 2].map(k => p[o + 3 + k] - p[o + k]), b = [0, 1, 2].map(k => p[o + 6 + k] - p[o + k]), n = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], l = hypot(...n) || 1; return n.map(v => v / l); };
+    const every = Math.ceil(lost.length * old.nt / 3e8), C = [], ids = []; for (let t = 0; t < old.nt; t += every) if (!old.src || old.src[t] >= 0) { ids.push(t); C.push(...mid(old.pos, t, ap), ...nor(old.pos, t)); }
+    const F = Float32Array.from(C); for (const t of lost) { const c = mid(m.pos, t), n = nor(m.pos, t); let bd = 1e9; for (let i = 0; i < ids.length; i++) { const o = i * 6, x = F[o] - c[0], y = F[o + 1] - c[1], z = F[o + 2] - c[2], d = x * x + y * y + z * z + 20 * (1 - F[o + 3] * n[0] - F[o + 4] * n[1] - F[o + 5] * n[2]); if (d < bd) { bd = d; to[t] = ids[i]; } } } }
+  let top = 0; if (pick) for (const v of pick) if (v > top) top = v;
+  S.sel = Uint8Array.from(to, o => o < 0 ? 0 : sel[o]); S.pick = pick && Int32Array.from(to, (o, t) => o < 0 ? top + 1 + m.region[t] : pick[o]); S.strokes = S.strokes.map(s => ({ ...s, t: back.get(s.t) ?? 0 }));
+}
+function addCut(l) {
+  if (l.x2 === undefined || hypot(l.x2 - l.x, l.y2 - l.y) < 12) return hint(cutHint()); const r = canvas.getBoundingClientRect();
+  const at = (x, y) => new THREE.Vector3((x - r.left) / r.width * 2 - 1, 1 - (y - r.top) / r.height * 2, 0.5).unproject(cam).sub(cam.position), n = at(l.x, l.y).cross(at(l.x2, l.y2)).normalize();
+  const on = []; for (let i = 0; i <= 40; i++) { const h = hit(l.x + (l.x2 - l.x) * i / 40, l.y + (l.y2 - l.y) * i / 40); if (h) on.push(h); } if (!on.length) return hint(cutHint());
+  const h = on[on.length >> 1], w = wish(), c = { p: h.p.map((v, i) => v - h.n[i] * 0.05), n: [n.x, n.y, n.z], ...w, flip: false, noz: prefs.nozzle };
+  picked = -1; changeCuts(q => [...q, c]);
+}
+const setCut = (k, v, tag) => { prefs.cut = { ...prefs.cut, [k]: v }; if (S.cuts.length) changeCuts(c => c.map((q, i) => picked < 0 || picked === i ? { ...q, [k]: v } : q), tag); render(); save(); };
+seg('cKind', () => current().kind, v => setCut('kind', v));
+for (const [k, label, unit, lo, hi, st, of, to] of [['gap', 'Gap', 'mm', 0.15, 1, 0.05, v => v || autoGap(prefs.nozzle), v => v], ['size', 'Joint size', '%', 0, 100, 5, v => v * 100, v => v / 100], ['bend', 'Bend', '°', 10, 45, 1, v => v, v => v]]) {
+  const row = document.createElement('div'), id = 'j-' + k; row.className = 'ctl'; row.id = id + '-row'; const lab = Object.assign(document.createElement('label'), { textContent: label, htmlFor: id }), s = Object.assign(document.createElement('input'), { type: 'range', id, min: lo, max: hi, step: st }), w = document.createElement('span'), n = Object.assign(document.createElement('input'), { type: 'number', id: id + '-n', min: lo, max: hi, step: 'any' }); n.setAttribute('aria-label', label); w.className = 'num'; w.append(n, unit); row.append(lab, s, w); $('cSet').append(row);
+  s.oninput = () => { n.value = +(+s.value).toFixed(2); }; s.onchange = () => setCut(k, to(+s.value), id); n.onchange = () => { if (n.value !== '' && isFinite(n.value)) setCut(k, to(clamp(+n.value, lo, hi)), ''); };
+  ctls.push(() => { const v = +of(current()[k]).toFixed(2); if (document.activeElement !== n) n.value = v; if (!s.matches(':active')) s.value = v; });
+}
+const WHY = { upright: 'Joints bend side to side, so the cut has to stand upright. Draw it from above, turn the model under Model size and turn, or use Pins.', miss: 'This line misses the model.', joined: 'The two sides are still connected, so nothing was cut. The line must go right through one limb or body.', broken: 'The joint does not form cleanly here. Move it, or try another size.' };
+function cutNotes(brief) { // -> [warn, text]
+  if (!model || !S.cuts.length || recut) return []; const rep = model.report || [], out = [], many = S.cuts.length > 1; let fine = 0;
+  if (model.repaired && !brief) out.push([0, 'The file had holes or shared edges. They were closed before cutting.']);
+  rep.forEach((r, i) => { const c = S.cuts[i], who = many ? (isJoint(c) ? 'Joint ' : 'Cut ') + (i + 1) + ': ' : '', say = t => out.push([1, who + (who ? t : t[0].toUpperCase() + t.slice(1))]); if (!c) return;
+    if (!r.ok) return say(r.why === 'small' ? `too thin here${r.need ? `. A ${c.kind === 'rings' ? 'pair of rings' : 'hinge'} needs about ${fmt(r.need[0])} mm across and ${fmt(r.need[1])} mm tall${r.have ? `, and this spot is ${fmt(r.have[0])} by ${fmt(r.have[1])} mm at most` : ''}` : ''}. Move it, or use a smaller gap.` : WHY[r.why] || WHY.broken);
+    let bad = false; const warn = t => { bad = true; say(t); };
+    if (r.loose?.length) warn(`the parts could slip apart ${r.loose[0] === 'along' ? 'when pulled' : r.loose[0]}. Try a larger size.`);
+    if (r.bend !== undefined && r.bend < (c.kind === 'hinge' ? min(r.asked - 5, 40) : 8)) warn(`bends only about ${r.bend}° each way before it touches.`);
+    if (r.gap && isJoint(c) && r.gap < (c.noz || 0.4) * 0.7) { if (doc.sample !== 'gaptest') warn(`a ${fmt(r.gap)} mm gap may fuse with a ${c.noz} mm nozzle.`); }
+    if (r.close) warn('very close to its neighbor. Space them out so both stay strong.');
+    if (r.lift > 0.6 && isJoint(c)) warn(`the model is ${fmt(r.lift)} mm above the bed here, so it needs support underneath.`);
+    if (r.warn === 'thinpin') warn('too small for pins, so it is a plain cut.'); if (!bad) fine++; });
+  if (fine) out.unshift([0, brief ? `${fine === rep.length ? (fine === 1 ? 'The cut is' : `All ${fine} cuts are`) : `${fine} of ${rep.length} cuts are`} good.` : fine === rep.length ? (many ? `All ${fine} checked: ` : 'Checked: ') + (S.cuts.every(isJoint) ? 'held together, and free to bend.' : 'clean cuts.') : `${fine} of ${rep.length} work.`]);
+  return brief ? out.filter(([w], i) => w ? i < 3 : true) : out;
+}
+const badCut = i => { const r = model?.report?.[i]; return !!r && !recut && (!r.ok || !!r.loose?.length); };
+function drawCuts() {
+  const list = $('cList'), mk = (t, i) => { const b = document.createElement('button'); b.textContent = t; b.setAttribute('role', 'option'); b.setAttribute('aria-selected', picked === i); if (badCut(i)) b.className = 'bad'; b.onclick = () => { picked = i; render(); redraw(); }; return b; };
+  list.hidden = S.cuts.length < 2; list.replaceChildren(mk('All', -1), ...S.cuts.map((_, i) => mk(String(i + 1), i))); if (S.cuts.length === 1) picked = -1;
+  const c = current(), j = isJoint(c); $('cAbout').textContent = ABOUT[c.kind]; $('j-gap-row').hidden = c.kind === 'plain'; $('j-size-row').hidden = c.kind === 'plain'; $('j-bend-row').hidden = c.kind !== 'hinge'; $('cFlip').hidden = !j; $('cFlip').disabled = $('cDel').disabled = $('cClear').disabled = !S.cuts.length; $('cDel').hidden = S.cuts.length > 1 && picked < 0; $('cClear').hidden = S.cuts.length < 2; $('moveBox').hidden = !model?.report?.some(r => r.ok);
+  $('cIssues').replaceChildren(...(S.cuts.length ? cutNotes(false) : [[0, 'Drag a line across the model where it should part.']]).map(([w, t]) => { const li = document.createElement('li'), d = document.createElement('div'); if (w) li.className = 'w'; d.textContent = t; li.append(d); return li; }));
+  const n = tool === 'cut' ? S.cuts : []; $('marks').replaceChildren(...n.map((_, i) => { const b = document.createElement('button'); b.textContent = i + 1; b.title = 'Change this one'; b.setAttribute('aria-pressed', picked === i); if (badCut(i)) b.className = 'bad'; b.onclick = () => { picked = picked === i ? -1 : i; render(); redraw(); }; return b; })); redraw();
+}
+function placeMarks() { const m = $('marks'); if (tool !== 'cut') { if (m.children.length) m.replaceChildren(); return; } const r = canvas.getBoundingClientRect(), v = new THREE.Vector3(); S.cuts.forEach((c, i) => { const b = m.children[i]; if (!b) return; const R = model?.report?.[i], q = R?.pivot && moved ? moveOf(i) : null; v.set(...c.p); if (q) v.applyMatrix4(q); world.localToWorld(v).project(cam); b.style.left = (v.x + 1) / 2 * r.width + 'px'; b.style.top = (1 - v.y) / 2 * r.height + 'px'; }); }
+$('cFlip').onclick = () => changeCuts(c => c.map((q, i) => picked < 0 || picked === i ? { ...q, flip: !q.flip } : q));
+$('cDel').onclick = () => { const i = S.cuts.length === 1 ? 0 : picked; if (i < 0 || !S.cuts.length) return; picked = -1; changeCuts(c => c.filter((_, j) => j !== i)); };
+$('cClear').onclick = () => { picked = -1; changeCuts(() => []); };
+let mats = [];
+const moveOf = i => { const R = model.report[i]; return mats[R.A] || null; };
+function setMove(v) { // shows how the joints bend; the saved model is always straight
+  moved = v; $('move').value = v; if (!rest || !model?.report) { moved = 0; return; } const n = model.bodies, f = v / 100, size = new Float64Array(n), links = model.report.map((r, i) => ({ ...r, c: S.cuts[i] })).filter(r => r.ok && r.A >= 0 && r.B >= 0 && r.A !== r.B); if (model.body) for (let t = 0; t < model.nt; t++) size[model.body[t]] += model.area[t];
+  mats = Array.from({ length: n }, () => null); const main = links[0]?.axis || [1, 0, 0], order = [...size.keys()].sort((a, b) => size[b] - size[a]), far = hypot(...model.box.size) * 0.18;
+  for (const s of order) { if (mats[s]) continue; mats[s] = new THREE.Matrix4(); const q = [s]; while (q.length) { const b = q.shift(); for (const r of links) { const o = r.A === b ? r.B : r.B === b ? r.A : -1; if (o < 0 || mats[o]) continue; const d = o === r.A ? 1 : -1, M = new THREE.Matrix4();
+    if (r.c && isJoint(r.c)) { const a = f * min(r.bend || 0, r.c.kind === 'hinge' ? r.asked || 60 : 60) * Math.PI / 180 * (d * (r.axis[0] * main[0] + r.axis[1] * main[1]) >= 0 ? 1 : -1); M.makeTranslation(...r.pivot).multiply(new THREE.Matrix4().makeRotationZ(a)).multiply(new THREE.Matrix4().makeTranslation(...r.pivot.map(x => -x))); } else M.makeTranslation(...r.axis.map(x => x * d * Math.abs(f) * far));
+    mats[o] = mats[b].clone().multiply(M); q.push(o); } } }
+  if (S.cuts.some(c => c.kind === 'pins')) for (let b = 0; b < n; b++) if (!links.some(r => r.A === b || r.B === b)) mats[b].makeTranslation(Math.abs(f) * far * 1.5, 0, 0); // loose pins step aside
+  const p = mesh.geometry.attributes.position, w = mesh.geometry.attributes.normal; if (p.array.length !== rest.pos.length) return; const e = mats.map(m => m.elements);
+  for (let i = 0, o = 0; o < p.array.length; i++, o += 3) { const m = e[rest.bod[i]], x = rest.pos[o], y = rest.pos[o + 1], z = rest.pos[o + 2], a = rest.nor[o], b = rest.nor[o + 1], c = rest.nor[o + 2]; for (let k = 0; k < 3; k++) { p.array[o + k] = m[k] * x + m[4 + k] * y + m[8 + k] * z + m[12 + k]; w.array[o + k] = m[k] * a + m[4 + k] * b + m[8 + k] * c; } }
+  p.needsUpdate = w.needsUpdate = true; redraw();
+}
+$('move').oninput = e => setMove(+e.target.value); $('moveBack').onclick = () => setMove(0);
+
 /* ---------- turning and scaling ---------- */
 const mulM = (a, b) => [0, 1, 2].flatMap(i => [0, 1, 2].map(j => a[i * 3] * b[j] + a[i * 3 + 1] * b[3 + j] + a[i * 3 + 2] * b[6 + j]));
 function transform(m, f = 1) { // applies to the model, brush marks and stamps alike; it starts a fresh undo history
-  if (!model) return; const ap = p => [0, 1, 2].map(i => m[i * 3] * p[0] + m[i * 3 + 1] * p[1] + m[i * 3 + 2] * p[2]), rot = p => ap(p).map(x => x / f);
+  if (!model || recut) return; const ap = p => [0, 1, 2].map(i => m[i * 3] * p[0] + m[i * 3 + 1] * p[1] + m[i * 3 + 2] * p[2]), rot = p => ap(p).map(x => x / f);
   S = { ...S, zones: S.zones.map(z => ({ ...z, stamp: z.stamp && { p: ap(z.stamp.p), n: rot(z.stamp.n) } })), strokes: S.strokes.map(s => { const p = ap([s.x, s.y, s.z]); return { ...s, x: p[0], y: p[1], z: p[2], r: s.r * f, n: rot(s.n) }; }) };
-  undoStack.length = redoStack.length = 0; doc.xform = mulM(m, doc.xform || [1, 0, 0, 0, 1, 0, 0, 0, 1]); token++; thinKey = ''; send({ type: 'xform', m, angle: S.angleTol });
+  if (recut) return; S.cuts = S.cuts.map(c => ({ ...c, p: ap(c.p), n: rot(c.n) })); if (S.cuts.length) recut = { remap: true, old: model, sel: S.sel, pick: S.pick, was: snap(), ap };
+  undoStack.length = redoStack.length = 0; doc.xform = mulM(m, doc.xform || [1, 0, 0, 0, 1, 0, 0, 0, 1]); token++; thinKey = ''; send({ type: 'xform', m, cuts: S.cuts, angle: S.angleTol });
 }
 $('modelBox').onclick = e => { const a = e.target.dataset.turn; if (a) transform({ x: [1, 0, 0, 0, 0, -1, 0, 1, 0], y: [0, 0, 1, 0, 1, 0, -1, 0, 0], z: [0, -1, 0, 1, 0, 0, 0, 0, 1] }[a]); };
 $('units').onchange = e => { const f = e.target.value / (doc.unit || 1); doc.unit = +e.target.value; transform([f, 0, 0, 0, f, 0, 0, 0, f], f); };
@@ -498,8 +590,8 @@ $('export').onclick = () => {
   const name = doc.name.replace(/\.[^.]+$/, '') + '-textured'; send({ type: 'export', ...plain(), target: prefs.quality, cap: max(CAP, model.nt + 1e6), format: prefs.format, name, inks: inks() });
 };
 async function finishExport(m) {
-  busy(''); exporting = false; $('export').disabled = false; m.filename = doc.name.replace(/\.[^.]+$/, '') + '-textured.' + (prefs.format === 'obj' ? 'zip' : prefs.format);
-  m.line = `${m.nt.toLocaleString()} triangles, ${m.colors?.length > 1 && prefs.format === '3mf' ? m.colors.length + ' colors, ' : ''}${(m.blob.size / 1e6).toFixed(1)} MB, ${m.open || m.tangled ? (m.open + m.tangled).toLocaleString() + ' open or shared edges, as in the original' : 'watertight'}${m.capped ? '. Detail was eased to stay within 3 million triangles' : ''}.`;
+  busy(''); exporting = false; $('export').disabled = false; m.filename = doc.name.replace(/\.[^.]+$/, '') + '-textured.' + (prefs.format === 'obj' || (prefs.format === 'stl' && m.pieces > 1) ? 'zip' : prefs.format);
+  m.line = `${m.nt.toLocaleString()} triangles, ${m.pieces > 1 ? m.pieces + ' separate parts, ' : ''}${m.colors?.length > 1 && prefs.format === '3mf' ? m.colors.length + ' colors, ' : ''}${(m.blob.size / 1e6).toFixed(1)} MB, ${m.open || m.tangled ? (m.open + m.tangled).toLocaleString() + ' open or shared edges, as in the original' : 'watertight'}${m.capped ? '. Detail was eased to stay within 3 million triangles' : ''}.`;
   window.lastExport = m; pump(); await offer(m);
 }
 async function offer(m) {
@@ -526,7 +618,7 @@ addEventListener('keydown', e => {
   const k = e.key.toLowerCase();
   if ((e.ctrlKey || e.metaKey) && (k === 'z' || k === 'y')) { e.preventDefault(); return k === 'y' || e.shiftKey ? step(redoStack, undoStack) : step(undoStack, redoStack); }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
-  if (k === 'f') setTool('face'); else if (k === 's') setTool('split'); else if (k === 't') $('turns').firstElementChild.click(); else if (k === 'b') setTool('brush'); else if (k === 'escape') setTool('face'); else if (k === 'r') $('shuffle').click(); else if (k === 'w') $('vMesh').click(); else if (k === '0') frameView(); else if (k === '7') $('vTop').click(); else if (k === '1') $('vFront').click(); else if (k === 'o' && !e.repeat) showOrig(true);
+  if (k === 'f') setTool('face'); else if (k === 's') setTool('split'); else if (k === 't') $('turns').firstElementChild.click(); else if (k === 'b') setTool('brush'); else if (k === 'c') $('tCut').click(); else if ((k === 'delete' || k === 'backspace') && tool === 'cut') $('cDel').click(); else if (k === 'escape') setTool('face'); else if (k === 'r') $('shuffle').click(); else if (k === 'w') $('vMesh').click(); else if (k === '0') frameView(); else if (k === '7') $('vTop').click(); else if (k === '1') $('vFront').click(); else if (k === 'o' && !e.repeat) showOrig(true);
   else if (k === '[' || k === ']') { $('brush').value = +$('brush').value + (k === ']' ? 6 : -6); if (ring.visible) { ring.scale.setScalar(brushR()); redraw(); } }
 });
 addEventListener('keyup', e => { if (e.key.toLowerCase() === 'o') showOrig(false); });
@@ -538,4 +630,4 @@ restore().then(w => {
   try { if (w && w.v === 1 && (w.doc.sample || w.doc.buf)) { for (const k in w.images) { images.set(k, w.images[k]); send({ type: 'image', key: k, ...w.images[k] }); } return openDoc(w.doc, w.S); } } catch (e) { console.warn(e); }
   openDoc(doc);
 });
-window.TP = { get S() { return S; }, get model() { return model; }, get stats() { return stats; }, mesh, hit, areas, inks };
+window.TP = { get S() { return S; }, get model() { return model; }, get stats() { return stats; }, mesh, hit, areas, inks, screen: q => { const v = world.localToWorld(new THREE.Vector3(...q)).project(cam), r = canvas.getBoundingClientRect(); return [(v.x + 1) / 2 * r.width, (1 - v.y) / 2 * r.height]; } };
