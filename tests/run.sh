@@ -25,6 +25,8 @@ cut.cjs bed
 thread.cjs new
 fil.cjs
 many.cjs
+smooth.cjs
+project.cjs
 thread.cjs there
 thread.cjs screw
 nowasm.cjs

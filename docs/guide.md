@@ -5,6 +5,7 @@ Each section explains one feature and has a short example to follow. The example
 - [The basics](#the-basics)
 - [Choosing a pattern](#choosing-a-pattern)
 - [Choosing where it goes](#choosing-where-it-goes)
+- [Smooth areas in the same color](#smooth-areas-in-the-same-color)
 - [Shaping the texture](#shaping-the-texture)
 - [Your own text or image](#your-own-text-or-image)
 - [Color](#color)
@@ -13,6 +14,7 @@ Each section explains one feature and has a short example to follow. The example
 - [Making a flexi](#making-a-flexi)
 - [Threads](#threads)
 - [Checking and saving](#checking-and-saving)
+- [Saving your project to change later](#saving-your-project-to-change-later)
 - [Keyboard shortcuts](#keyboard-shortcuts)
 - [When something goes wrong](#when-something-goes-wrong)
 
@@ -72,6 +74,21 @@ The other ways to split: **By direction** separates top, sides and front, **With
 1. Press **Clear**, pick **Scales** and press **Brush**.
 2. Set the brush size with the slider, or with the **[** and **]** keys.
 3. Drag along the back. Drag beside the whale to turn it.
+
+## Smooth areas in the same color
+
+**Smooth**, next to **Add** at the top, leaves part of a texture flat but keeps its color. You don't need a second tab with the same color, and it uses no extra filament.
+
+- With **Faces**, click an area to make it smooth. Click it again to bring the texture back.
+- With **Brush**, paint the parts that should be smooth. To bring the texture back, choose **Add** and paint over them.
+
+The area takes the texture's main color, even if its low parts have their own color. **Clear** also removes the smooth areas of that texture.
+
+### Example: a textured box with a smooth lid
+
+1. Choose **Box** from Samples, pick **Hex tiles** and press **Everything**.
+2. Tick **Color this model**.
+3. Press **Smooth** and click the top of the box.
 
 ## Shaping the texture
 
@@ -224,11 +241,20 @@ Then choose how fine the result should be:
 
 The saved file keeps the model's original position, so it still lines up in CAD unless you turned or scaled it.
 
+## Saving your project to change later
+
+**Save model** makes the file you print. **Save project**, at the top right, keeps your work so you can change it later: the model, textures, colors, smooth areas, cuts, threads, images and text are all in one file ending in `-project.json`.
+
+To carry on, press **Open model** and choose that file, or drop it on the page. It also opens on another computer. Undo starts fresh when you open a project.
+
+The app also remembers the last model you worked on in the same browser, but only that one.
+
 ## Keyboard shortcuts
 
 | Key | Action |
 |---|---|
 | F, S, C, H, B | Faces, Split, Cut, Thread, Brush |
+| M | Smooth |
 | D | Draw a cut (in Cut) |
 | Delete | Delete the chosen cut or thread |
 | [ and ] | Smaller or larger brush |
@@ -238,6 +264,7 @@ The saved file keeps the model's original position, so it still lines up in CAD 
 | O (hold) | Show the original |
 | W | Show the triangles |
 | Ctrl+Z, Ctrl+Y | Undo, redo |
+| Ctrl+S | Save project |
 | Esc | Back to Faces |
 
 ## When something goes wrong

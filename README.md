@@ -41,12 +41,14 @@ To update, download it again and replace the old file. The version number is at 
 
 - **53 patterns:** knurling, hex, honeycomb, leather, wood grain, fur, feathers, dragon scales, brick, stone, carbon fiber, chainmail, cable knit, crystals, Celtic knots, damask and more, as real geometry your slicer can print. Put several on one model, and they blend where they meet. Natural ones can be shuffled so no two parts match.
 - **Your own image or text**, raised or engraved.
+- **Smooth areas:** keep parts of a texture flat in the same color, such as the edge around a grip.
 - **Choose where it goes:** click faces, paint with a brush, or split a smooth model into parts.
 - **Cut and joints:** hinges or linked rings that print in one piece, or separate parts with pins, a screw or flat faces. Draw the cut as a straight line, or paint it freehand.
 - **Threads:** M4 to M30, common inch sizes and your own, as holes, posts, bolts and nuts. It can also thread a hole the model already has.
 - **Size:** scale the model and see it at its real size on your printer's bed.
 - **Color:** one color for the model and one for each texture, saved in 3MF files for multicolor printing.
 - **Filament looks:** preview matte, silk, dual-color, tri-color and rainbow filaments on your model.
+- **Projects:** save your work in one file and open it later to change something.
 - **Print check:** warns about detail too fine for your nozzle, thin walls, joints that could slip apart and more.
 
 ## Questions

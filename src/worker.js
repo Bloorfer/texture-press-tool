@@ -91,7 +91,7 @@ const handlers = {
     post({ type: 'progress', text: 'Checking the mesh' });
     const c = C.check(b.T, b.nv), m = { P: b.P, T: b.T };
     let used = []; // only colors that really appear, each once, in order: bare model, then the textures
-    if (b.ink) { const seen = new Uint8Array(q.inks.length); for (const k of b.ink) seen[k] = 1; const list = [], keys = [], to = q.inks.map((c, i) => { if (!seen[i]) return 0; const key = (q.keys || q.inks)[i]; let j = keys.indexOf(key); if (j < 0) { j = list.push(c) - 1; keys.push(key); } return j; }); used = [list, b.ink.map(k => to[k])]; }
+    if (b.ink) { const at = q.same || q.inks.map((_, i) => i), seen = new Uint8Array(q.inks.length); for (const k of b.ink) seen[at[k]] = 1; const list = [], keys = [], to = q.inks.map((c, i) => { if (!seen[i]) return 0; const key = (q.keys || q.inks)[i]; let j = keys.indexOf(key); if (j < 0) { j = list.push(c) - 1; keys.push(key); } return j; }); used = [list, b.ink.map(k => to[at[k]])]; }
     post({ type: 'progress', text: 'Writing the file' });
     const list = pieces(b, used[1]), blob = q.format === 'stl' ? list.length > 1 ? await MeshIO.writeSTLs(list, q.name) : MeshIO.writeSTL(m) : q.format === '3mf' ? await MeshIO.write3MF(list, used[0]) : await MeshIO.writeOBJ(list, q.name);
     post({ type: 'exported', blob, pieces: list.length, nt: b.nt, open: c.open, tangled: c.tangled, capped: b.capped, box: C.bounds(b.P), colors: used[0] });

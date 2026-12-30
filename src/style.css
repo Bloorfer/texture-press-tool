@@ -137,11 +137,11 @@ form input{flex:1}
   #panel footer{grid-template-columns:minmax(0,1fr);padding:8px 12px;gap:6px}.scrolls>section,.scrolls>details{padding:12px}#zones{padding:10px 12px 0}
   #swatches{max-height:none;grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:92px;grid-auto-rows:auto;overflow:auto hidden}
   #panel{border-left:0;border-top:1px solid var(--line)}
-  header{padding:6px 10px;gap:6px}h1{font-size:18px;margin:0}.pick{font-size:0;gap:0}.pick select{width:92px}
-  #open{padding:0 10px}
+  header{padding:6px 8px;gap:4px}h1{font-size:16px;margin:0 2px 0 0;flex:none}.pick{font-size:0;gap:0;min-width:0}.pick select{width:84px;min-width:0}#undo,#redo{padding:0 6px}
+  #open,#saveProj{padding:0 10px}
   #hint{display:none}#under{top:52px;left:8px;right:8px}#splitBar{padding:6px;gap:6px}#splitBar .seg button{padding:0 7px;font-size:14px}#splitBar button{min-height:38px}#readout{bottom:56px;right:10px;font-size:13px}#dims{font-size:13px}
   #views button,#tools button{padding:0 9px;font-size:14px}#tools,#views{left:8px;right:8px}#tools{top:8px}#views{bottom:8px}#brushSize input{width:80px}
-  #tools svg{display:none}#vMesh,#name,#open span{display:none!important}
+  #tools svg{display:none}#vMesh,#name,#open span,#saveProj span{display:none!important}
   input,select,.ctl .num input,.sizes .num input{font-size:16px!important}
   #est{display:none}
 }

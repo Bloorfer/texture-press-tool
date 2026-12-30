@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { MeshBVH, acceleratedRaycast } from 'three-mesh-bvh';
+import { pack, unpack, check } from './project.js';
 
 const $ = id => document.getElementById(id), P = self.Patterns, { min, max, sqrt, round, hypot } = Math;
 const clamp = (x, a, b) => min(b, max(a, x));
@@ -51,23 +52,34 @@ worker.onmessage = ({ data: m }) => {
     if (m.during === 'build') { flying = 0; hint(m.message); pump(); }
     else if (m.during === 'cuts') { if (recut) { S = recut.was; recut = null; nextCuts = null; undoStack.pop(); changed(); } else if (S.cuts.length || pendingState?.cuts?.length) { if (pendingState) pendingState = { ...pendingState, cuts: [], sel: [] }; } hint(m.message); $('cAbout').textContent = m.message; }
     else if (m.during === 'export') { exporting = false; $('export').disabled = false; $('est').textContent = m.message; }
-    else if (m.during === 'load') { hint(m.message); if (prevDoc) { doc = prevDoc.doc; S = prevDoc.S; token = prevDoc.token; prevDoc = null;  } }
+    else if (m.during === 'load') { opened = ''; hint(m.message); if (prevDoc) { doc = prevDoc.doc; S = prevDoc.S; token = prevDoc.token; prevDoc = null;  } }
   }
 };
-const plain = () => ({ zones: S.zones, sel: S.sel, strokes: S.strokes, paint: S.paint });
+const SMOOTH = 128, ofZone = v => v & 127; // S.sel holds a texture's number for each triangle, plus SMOOTH where only its color shows. Brush marks carry the same as s
+let flatOnes = [], flatSel = null, flatStr = null;
+function flats() { // the textures that have smooth areas. The engine sees each of those as one more texture without relief
+  if (S.sel !== flatSel || S.strokes !== flatStr) { const k = new Set(); for (const v of S.sel) if (v & SMOOTH) k.add(ofZone(v)); for (const s of S.strokes) if (s.k && s.s) k.add(s.k); flatOnes = [...k].sort((a, b) => a - b); flatSel = S.sel; flatStr = S.strokes; }
+  return flatOnes.filter(k => k <= S.zones.length);
+}
+function plain() {
+  const f = flats(); if (!f.length) return { zones: S.zones, sel: S.sel, strokes: S.strokes, paint: S.paint };
+  const to = k => S.zones.length + 1 + f.indexOf(k);
+  return { zones: [...S.zones, ...f.map(k => ({ ...S.zones[k - 1], src: { kind: 'pattern', id: 'plain' }, seed: 0, two: false, stamp: null }))], sel: S.sel.map(v => v & SMOOTH ? to(ofZone(v)) : v), strokes: S.strokes.map(s => s.k && s.s ? { ...s, k: to(s.k) } : s), paint: S.paint };
+}
+const withFlats = a => [...a, ...flats().flatMap(k => [a[2 * k - 1], a[2 * k]])], sameInk = () => withFlats(S.zones.reduce((a, _, i) => [...a, 2 * i + 1, 2 * i + 2], [0])); // a smooth area uses its texture's own filament
 const highOf = (z, i) => z.color || hex(COLORS[i]), lowOf = z => z.low || S.base, inks = () => [S.base, ...S.zones.flatMap((z, i) => [highOf(z, i), lowOf(z)])];
 // how each filament looks: { finish: std | matte | silk, kind: one | two | three | rainbow, more: the other colors in the spool }. Only for show, apart from its first color
 const PLAINFIL = { finish: 'std', kind: 'one', more: [] }, KINDS = { one: 0, two: 1, three: 2, rainbow: 3 }, fils = () => [S.fil, ...S.zones.flatMap(z => [z.fil, z.low ? z.lowFil : S.fil])].map(f => f || PLAINFIL);
 const inkKeys = () => { const f = fils(); return inks().map((c, i) => [c, f[i].finish, f[i].kind, ...f[i].more.slice(0, KINDS[f[i].kind])].join()); }; // two spools of the same color but another look stay two filaments
 let sentPick = null; const syncPick = () => { if (S.pick !== sentPick) { sentPick = S.pick; send({ type: 'pick', pick: S.pick }); } };
-function covered() { const a = new Float64Array(S.zones.length + 1); if (model) for (let t = 0; t < S.sel.length; t++) a[S.sel[t]] += model.area[t]; const seen = S.strokes; let brush = 0; for (const s of seen) if (s.k) brush += s.r * s.r * 0.6; return { a, sum: a.reduce((x, y, i) => i ? x + y : x, 0) + brush }; }
+function covered() { const a = new Float64Array(S.zones.length + 1); if (model) for (let t = 0; t < S.sel.length; t++) a[ofZone(S.sel[t])] += model.area[t]; let sum = 0; if (model) for (let t = 0; t < S.sel.length; t++) if (S.sel[t] && !(S.sel[t] & SMOOTH)) sum += model.area[t]; for (const s of S.strokes) if (s.k && !s.s) sum += s.r * s.r * 0.6; return { a, sum }; }
 let area = { a: [0], sum: 0 };
 const targetFor = budget => max(prefs.quality, sqrt(area.sum / (0.433 * budget)));
 function pump() {
   if (flying || !queued || !model || exporting || recut) return;
   queued = false; flying = 1;
   const budget = dragging ? 110e3 : 650e3;
-  syncPick(); send({ type: 'build', id: ++buildId, ...plain(), target: targetFor(budget), cap: max(model.nt * 1.3, budget * 1.6), palette: S.paint ? inks().map(rgb) : [[186, 182, 192], ...COLORS.flatMap(c => [c, c])] });
+  syncPick(); send({ type: 'build', id: ++buildId, ...plain(), target: targetFor(budget), cap: max(model.nt * 1.3, budget * 1.6), palette: withFlats(S.paint ? inks().map(rgb) : [[186, 182, 192], ...S.zones.flatMap((_, i) => [COLORS[i], COLORS[i]])]) });
   if (!dragging) busy('Updating');
 }
 let settle = 0;
@@ -90,9 +102,31 @@ function openDoc(d, state = null) {
 }
 async function openFile(f) {
   if (!f) return;
-  if (!/\.(stl|obj|3mf)$/i.test(f.name)) return hint(/\.(png|jpe?g|webp|svg|gif)$/i.test(f.name) ? 'That is an image. Use the Image card to press it into the model.' : 'Open an STL, OBJ or 3MF file. For STEP or F3D, export an STL or 3MF from Fusion first.');
+  if (/\.json$/i.test(f.name)) return openProject(f);
+  if (!/\.(stl|obj|3mf)$/i.test(f.name)) return hint(/\.(png|jpe?g|webp|svg|gif)$/i.test(f.name) ? 'That is an image. Use the Image card to press it into the model.' : 'Open an STL, OBJ or 3MF file, or a saved project. For STEP or F3D, export an STL or 3MF from Fusion first.');
   openDoc({ name: f.name, sample: null, buf: await f.arrayBuffer(), xform: null });
 }
+let opened = ''; // what to say once a project is on screen
+async function openProject(f) {
+  try {
+    const w = check(await unpack(await f.text()), { fresh: newZone, known: id => !!P.get(id), most: COLORS.length });
+    if (w.doc.sample && ![...$('sample').options].some(o => o.value === w.doc.sample)) throw new Error('This project uses a sample model that this version does not have.');
+    for (const k in w.images) { images.set(k, w.images[k]); send({ type: 'image', key: k, ...w.images[k] }); }
+    if ([0.6, 0.4, 0.25, 0.15].includes(w.prefs.quality)) prefs.quality = w.prefs.quality; if (['stl', '3mf', 'obj'].includes(w.prefs.format)) prefs.format = w.prefs.format;
+    setTool('face'); openDoc(w.doc, w.S); opened = 'Project opened. Everything is as you left it.';
+  } catch (e) { hint(e.message); }
+}
+const usedImages = () => { const used = {}; for (const z of S.zones) if (z.src.key && images.has(z.src.key)) used[z.src.key] = images.get(z.src.key); return used; };
+let packing = false;
+async function saveProject() {
+  if (!model || recut || packing) return; if (inClaude && !downloads) return hint('Still connecting. Try again in a moment.');
+  packing = true; try {
+    const filename = doc.name.replace(/\.[^.]+$/, '') + '-project.json', data = await pack({ doc, S: snap(), images: usedImages(), prefs: { quality: prefs.quality, format: prefs.format } });
+    await giveFile(filename, data); hint('Saved ' + filename + '. Use Open model to open it again.');
+  } catch (e) { console.warn(e); hint(e?.code === 'declined' ? 'Project not saved.' : 'The project could not be saved in this view.'); } finally { packing = false; }
+}
+$('saveProj').onclick = saveProject;
+addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 's') { e.preventDefault(); if (!e.repeat) saveProject(); } });
 $('open').onclick = () => $('file').click();
 $('file').onchange = e => { openFile(e.target.files[0]); e.target.value = ''; };
 $('sample').onchange = e => { const v = e.target.value; if (v) openDoc({ name: v, sample: v, buf: null, xform: null }); e.target.value = ''; };
@@ -117,7 +151,8 @@ function gotModel(m) {
   if (first) {
     undoStack.length = redoStack.length = 0; thinKey = '';
     const big = max(...m.box.size); scale = clamp(big / 45, 0.35, 4);
-    if (pendingState && pendingState.sel.length === m.nt) S = { pick: null, paint: false, base: '#d8d5dc', fil: null, fade: 50, cuts: [], ...pendingState };
+    if (pendingState && pendingState.sel.length !== m.nt && opened) opened = 'The model opened, but its textures could not be put back in place.';
+    if (pendingState && pendingState.sel.length === m.nt) S = { paint: false, base: '#d8d5dc', fil: null, fade: 50, cuts: [], ...pendingState, pick: pendingState.pick?.length === m.nt ? pendingState.pick : null, strokes: pendingState.strokes.filter(s => s.t < m.nt) };
     else {
       const id = S.zones[0].src.kind === 'pattern' ? S.zones[0].src.id : 'diamond';
       S = { zones: [{ ...newZone(id, clamp(scale, 0.6, 2)), seed: roll(id) }], on: 0, sel: new Uint8Array(m.nt), strokes: [], angleTol: 32, pick: null, paint: S.paint, base: S.base, fil: S.fil, fade: clamp(round(m.box.size[2]), 20, 200), cuts: [] }; picked = -1; suit(S.zones[0]);
@@ -131,7 +166,7 @@ function gotModel(m) {
     if (doc.sample === 'gaptest' && !pendingState) { S.sel = new Uint8Array(m.nt); const n = prefs.nozzle; setTimeout(() => { setTool('cut'); changeCuts(() => [0.5, 0.75, 1, 1.25].map((q, i) => ({ p: [-36 + i * 24, 0, 9], n: [1, 0, 0], kind: 'hinge', gap: max(0.15, round(n * q * 20) / 20), size: 0.4, bend: 25, flip: false, noz: n }))); hint('Print this strip flat, then see which joints move freely. The notches to the right of a joint are its number; 1 is the tightest.'); }); }
     if (doc.sample === 'threadtest' && !pendingState) { S.sel = new Uint8Array(m.nt); const n = prefs.nozzle; setTimeout(() => { setTool('thread'); changeCuts(() => [0.25, 0.5, 0.75, 1].map((q, i) => ({ kind: 'hole', p: [-36 + i * 24, 0, 9], n: [0, 0, 1], aim: 'face', d: 10, pitch: 1.5, len: 9, gap: max(0.05, round(n * q * 20) / 20), mate: !i, noz: n }))); hint('Print the strip and the bolt, then try the bolt in each hole. The notches to the right of a hole are its number; 1 is the tightest.'); }); }
     pendingState = null; frameView(); const cards = $('swatches'); cards.scrollTop = 0;
-    hint(m.box.size.every(s => s < 7) ? 'This model is tiny. If it was drawn in inches or metres, set File units under Model size and turn.' : lumpy() ? 'Most of this model is one smooth face. Press Split to divide it into parts.' : 'Click a face to texture it. Drag to turn.');
+    const told = opened; opened = ''; hint(told ? told : m.box.size.every(s => s < 7) ? 'This model is tiny. If it was drawn in inches or metres, set File units under Model size and turn.' : lumpy() ? 'Most of this model is one smooth face. Press Split to divide it into parts.' : 'Click a face to texture it. Drag to turn.');
   } else if (m.reason === 'xform') { if (scaled) afterScaling(); else frameView(); }
   if (S.sel.length !== m.nt) { S.sel = new Uint8Array(m.nt); S.pick = null; }
   if (nextCuts) { const c = nextCuts; nextCuts = null; if (JSON.stringify(c) !== JSON.stringify(S.cuts)) { const was = snap(); S = { ...S, cuts: c }; startCut(true, was); return; } }
@@ -148,9 +183,9 @@ scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8494, 0.95));
 const key = new THREE.DirectionalLight(0xffffff, 2.9); key.castShadow = true; key.shadow.mapSize.set(2048, 2048); key.shadow.radius = 5; scene.add(key, key.target);
 const rim = new THREE.DirectionalLight(0xffffff, 0.5); scene.add(rim, rim.target);
 const world = new THREE.Group(); scene.add(world); // moves the model onto the bed without changing its coordinates
-const SLOTS = 2 * COLORS.length + 2, filData = new Float32Array(SLOTS * 16), filTex = new THREE.DataTexture(filData, 4, SLOTS, THREE.RGBAFormat, THREE.FloatType), uF = { uFils: { value: filTex }, uFade: { value: 50 } }; // a row for each color: its look, then the other colors in the spool
+const SLOTS = 4 * COLORS.length + 2, filData = new Float32Array(SLOTS * 16), filTex = new THREE.DataTexture(filData, 4, SLOTS, THREE.RGBAFormat, THREE.FloatType), uF = { uFils: { value: filTex }, uFade: { value: 50 } }; // a row for each color: its look, then the other colors in the spool
 function showFils() { // slot 0 is the plain look, for areas and models without color
-  fils().forEach((f, i) => { if (++i >= SLOTS) return; const k = KINDS[f.kind]; filData.set([f.finish === 'silk' ? 1 : f.finish === 'matte' ? -1 : 0, +(k === 1), +(k === 2), +(k === 3)], i * 16); for (let j = 0; j < 3; j++) new THREE.Color(f.more[j] || '#000').toArray(filData, i * 16 + 4 + j * 4); }); filTex.needsUpdate = true; uF.uFade.value = S.fade || 50; redraw();
+  withFlats(fils()).forEach((f, i) => { if (++i >= SLOTS) return; const k = KINDS[f.kind]; filData.set([f.finish === 'silk' ? 1 : f.finish === 'matte' ? -1 : 0, +(k === 1), +(k === 2), +(k === 3)], i * 16); for (let j = 0; j < 3; j++) new THREE.Color(f.more[j] || '#000').toArray(filData, i * 16 + 4 + j * 4); }); filTex.needsUpdate = true; uF.uFade.value = S.fade || 50; redraw();
 }
 const FILV = `attribute vec2 ink; uniform highp sampler2D uFils; varying vec4 vC2, vC3, vFil; varying vec3 vC4;\n`;
 // Two and three color spools carry the colors side by side, so which one shows depends on the way a wall faces and where you look from. Rainbow spools change along their length, so with height.
@@ -253,6 +288,7 @@ const brushR = () => { const d = hypot(...model.box.size); return d * 0.008 * 30
 function setHover(r) { if (tool === 'cut') r = -1; if (r !== hover) { hover = uHover.value = r; redraw(); } }
 function moveRing(h) { const th = tool === 'thread' && !!h && wishT().kind !== 'there' && !made(h.t); if (th) { const w = wishT(), n = aimed(h, w); ring.visible = true; ring.position.set(...h.p.map((v, i) => v + n[i] * 0.05)); ring.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), new THREE.Vector3(...n)); ring.scale.setScalar(w.d / 2); ring.material.color.set(0x2f5bea); return redraw(); }
   ring.visible = tool === 'brush' && !!h; if (ring.visible) { ring.position.set(...h.p); ring.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), new THREE.Vector3(...h.n)); ring.scale.setScalar(brushR()); ring.material.color.set(sub ? 0x1f1b24 : css(COLORS[S.on])); } redraw(); }
+const smoothing = shift => mode === 'smooth' && !shift && zone().src.id !== 'plain';
 let down = null, painting = false, dabbed = null;
 canvas.addEventListener('pointerdown', e => {
   if (e.button) return; const h = hit(e.clientX, e.clientY); down = { x: e.clientX, y: e.clientY, moved: false, h };
@@ -270,7 +306,7 @@ canvas.addEventListener('pointermove', e => {
 });
 canvas.addEventListener('pointerleave', () => { setHover(-1); ring.visible = false; redraw(); });
 function dab(h, shift) {
-  dabbed.push({ k: sub || shift ? 0 : S.on + 1, x: h.p[0], y: h.p[1], z: h.p[2], r: brushR(), n: h.n, t: h.t });
+  dabbed.push({ k: sub || shift ? 0 : S.on + 1, ...(smoothing(shift) ? { s: 1 } : {}), x: h.p[0], y: h.p[1], z: h.p[2], r: brushR(), n: h.n, t: h.t });
   if (dabs.count < DABS) { const m = new THREE.Matrix4(), q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), new THREE.Vector3(...h.n)), r = brushR() * 0.85, lift = zone().depth * 1.05; m.compose(new THREE.Vector3(h.p[0] + h.n[0] * lift, h.p[1] + h.n[1] * lift, h.p[2] + h.n[2] * lift), q, new THREE.Vector3(r, r, r)); dabs.setMatrixAt(dabs.count++, m); dabs.instanceMatrix.needsUpdate = true; dabs.material.color.set(sub || shift ? 0xbab6c0 : css(COLORS[S.on])); }
   redraw();
 }
@@ -283,22 +319,24 @@ canvas.addEventListener('pointerup', e => {
   if (tool === 'place') return placeAt(h);
   if (tool === 'split') return splitAt(h);
   if (tool !== 'face') return;
-  const k = sub || e.shiftKey ? 0 : S.on + 1, had = S.sel[h.t] === k, to = had && k ? 0 : k; // a second click on the same face takes it off
+  const k = sub || e.shiftKey ? 0 : S.on + 1, s = smoothing(e.shiftKey), had = S.sel[h.t] === (s ? k | SMOOTH : k), to = s ? had ? k : k | SMOOTH : had && k ? 0 : k; // a second click takes the texture off, or brings it back to a smooth area
   edit(() => { S.sel = areaSel(h.r, to, S.sel); S.strokes = S.strokes.filter(s => areaOf(s.t) !== h.r); });
 });
 canvas.addEventListener('pointercancel', () => { down = null; if (line) { line = null; orbit.enabled = true; $('cutLine').toggleAttribute('hidden', true); } if (painting) endPaint(); });
 
 let armed = false; // the next drag draws a cut
 function arm(on) { armed = on; $('cutPen').setAttribute('aria-pressed', on); canvas.style.cursor = on ? 'crosshair' : 'grab'; if (tool === 'cut') hint(cutHint()); }
-function setTool(t) { tool = t; joinTo = -1; $('splitBar').hidden = t !== 'split'; $('mAdd').hidden = $('mSub').hidden = t === 'split' || t === 'cut' || t === 'thread'; picked = -1; $('cutBox').hidden = t !== 'cut'; $('threadBox').hidden = t !== 'thread'; $('panel').classList.toggle('cutting', t === 'cut' || t === 'thread'); if (t !== 'cut' && moved) setMove(0); arm(false); $('cutPen').hidden = t !== 'cut'; if (t === 'cut' || t === 'thread') render(); showOrig(false); if (t === 'split') paintAreas(); for (const [id, v] of [['tFace', 'face'], ['tSplit', 'split'], ['tCut', 'cut'], ['tThread', 'thread'], ['tBrush', 'brush']]) $(id).setAttribute('aria-pressed', t === v); $('brushSize').hidden = t !== 'brush'; $('place').textContent = t === 'place' ? 'Now click a spot on the model' : 'Place it on the model';
+function setTool(t) { tool = t; joinTo = -1; $('splitBar').hidden = t !== 'split'; $('mAdd').hidden = $('mSmooth').hidden = $('mSub').hidden = t === 'split' || t === 'cut' || t === 'thread'; picked = -1; $('cutBox').hidden = t !== 'cut'; $('threadBox').hidden = t !== 'thread'; $('panel').classList.toggle('cutting', t === 'cut' || t === 'thread'); if (t !== 'cut' && moved) setMove(0); arm(false); $('cutPen').hidden = t !== 'cut'; if (t === 'cut' || t === 'thread') render(); showOrig(false); if (t === 'split') paintAreas(); for (const [id, v] of [['tFace', 'face'], ['tSplit', 'split'], ['tCut', 'cut'], ['tThread', 'thread'], ['tBrush', 'brush']]) $(id).setAttribute('aria-pressed', t === v); $('brushSize').hidden = t !== 'brush'; $('place').textContent = t === 'place' ? 'Now click a spot on the model' : 'Place it on the model';
   hint(t === 'cut' ? cutHint() : t === 'thread' ? threadHint() : t === 'split' ? splitHint() : t === 'brush' ? 'Drag on the model to paint. Drag beside it to turn. Hold Shift to erase.' : t === 'place' ? 'Click where the middle should go.' : 'Click a face to texture it. Drag to turn.'); setHover(-1); ring.visible = false; redraw(); }
 $('tFace').onclick = $('splitDone').onclick = () => setTool('face'); $('tSplit').onclick = () => setTool('split'); $('tBrush').onclick = () => setTool('brush'); $('cutPen').onclick = () => arm(!armed); $('cutDone').onclick = $('threadDone').onclick = () => setTool('face'); $('tThread').onclick = () => setTool('thread');
 $('tCut').onclick = () => { if (tool !== 'cut' && model && !realCuts().length) frameView([0, -0.001, 1]); setTool('cut'); }; // joints are drawn most easily from above
-const setSub = v => { sub = v; $('mAdd').setAttribute('aria-pressed', !v); $('mSub').setAttribute('aria-pressed', v); };
-$('mAdd').onclick = () => setSub(false); $('mSub').onclick = () => setSub(true);
+let mode = 'add'; // what a click or the brush does: add, smooth or sub
+function setMode(m) { mode = m; sub = m === 'sub'; for (const [id, v] of [['mAdd', 'add'], ['mSmooth', 'smooth'], ['mSub', 'sub']]) $(id).setAttribute('aria-pressed', v === m); }
+const setSub = v => setMode(v ? 'sub' : 'add'), smoothHint = () => tool === 'brush' ? 'Paint where this texture should be smooth. The color stays.' : 'Click an area to make it smooth but keep the color. Click again to bring the texture back.';
+$('mAdd').onclick = () => setSub(false); $('mSub').onclick = () => setSub(true); $('mSmooth').onclick = () => { if (tool !== 'brush') setTool('face'); setMode('smooth'); hint(smoothHint()); };
 $('place').onclick = () => setTool(tool === 'place' ? 'face' : 'place');
 function placeAt(h, quiet) {
-  const R = model.regions[h.face], fn = () => { const z = zone(), k = S.on + 1; z.stamp = { p: h.p, n: R.kind === 'plane' ? R.n : h.n }; z.dx = z.dy = 0; S.sel = areaSel(h.r, k, S.sel.map(v => v === k ? 0 : v)); S.strokes = S.strokes.filter(s => s.k !== k); };
+  const R = model.regions[h.face], fn = () => { const z = zone(), k = S.on + 1; z.stamp = { p: h.p, n: R.kind === 'plane' ? R.n : h.n }; z.dx = z.dy = 0; S.sel = areaSel(h.r, k, S.sel.map(v => v === k ? 0 : v)); S.strokes = S.strokes.filter(s => s.k !== k || s.s); };
   if (quiet) fn(); else { edit(fn); setTool('face'); }
 }
 function autoPlace() { // the middle of what is already covered, as seen now
@@ -309,9 +347,9 @@ function autoPlace() { // the middle of what is already covered, as seen now
   placeAt(R.kind === 'plane' && !S.pick ? { ...h, p: R.c } : h, true);
 }
 $('quick').onclick = e => { const q = e.target.dataset.q; if (!q || !model) return; const k = S.on + 1;
-  edit(() => { if (q === 'none') { S.sel = S.sel.map(v => v === k ? 0 : v); S.strokes = S.strokes.filter(s => s.k !== k); return; }
+  edit(() => { if (q === 'none') { S.sel = S.sel.map(v => ofZone(v) === k ? 0 : v); S.strokes = S.strokes.filter(s => s.k !== k); return; }
     const nz = r => model.regions[r].n[2], side = r => { const R = model.regions[r]; return R.hole ? false : R.kind === 'plane' ? Math.abs(nz(r)) < 0.5 : R.closed ? true : Math.abs(nz(r)) < 0.7; };
-    S.strokes = q === 'all' ? [] : S.strokes; S.sel = S.sel.map((v, t) => { if (made(t)) return 0; const r = model.region[t], yes = q === 'all' || (q === 'nobase' ? !onBase(t) : q === 'top' ? model.normal[t * 3 + 2] > 0.7 : side(r) && Math.abs(model.normal[t * 3 + 2]) < 0.9); return yes && (!v || v === k || S.zones.length === 1) ? k : v === k ? 0 : v; }); }); };
+    S.strokes = q === 'all' ? S.strokes.filter(s => s.s) : S.strokes; S.sel = S.sel.map((v, t) => { if (made(t)) return 0; if (v & SMOOTH) return v; const r = model.region[t], yes = q === 'all' || (q === 'nobase' ? !onBase(t) : q === 'top' ? model.normal[t * 3 + 2] > 0.7 : side(r) && Math.abs(model.normal[t * 3 + 2]) < 0.9); return yes && (!v || v === k || S.zones.length === 1) ? k : v === k ? 0 : v; }); }); };
 
 /* ---------- panel ---------- */
 const hint = t => { $('hint').textContent = t; };
@@ -340,6 +378,7 @@ function drawSwatch(c, p, rgb, seed = 0) { // a small lit sample of the real hei
 }
 
 const ctls = [];
+ctls.push(() => { const no = zone().src.id === 'plain'; $('mSmooth').disabled = no; if (no && mode === 'smooth') setMode('add'); });
 const turned = a => a > 180 || a < -180 ? ((a + 180) % 360 + 360) % 360 - 180 || 0 : a; // 270 typed in is the same as -90
 $('turns').onclick = e => { const by = +e.target.dataset.by; if (by) edit(() => { const a = turned(zone().angle + by); zone().angle = a === -180 ? 180 : a; }); };
 for (const el of document.querySelectorAll('.ctl')) {
@@ -373,7 +412,7 @@ function render() {
   document.documentElement.style.setProperty('--zone', css(c));
   const tabs = S.zones.map((q, i) => { const b = document.createElement('button'); b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', i === S.on); b.style.setProperty('--c', S.paint ? spool(q, i) : css(COLORS[i])); const n = nameOf(q), same = S.zones.filter(o => nameOf(o) === n); b.append(document.createElement('i'), same.length > 1 ? n + ' ' + (same.indexOf(q) + 1) : n); b.onclick = () => { S.on = i; render(); save(); }; return b; });
   if (S.zones.length < COLORS.length) { const b = document.createElement('button'); b.className = 'add'; b.textContent = 'Add texture'; b.onclick = () => { edit(() => { const used = S.zones.map(q => q.src.id), id = ['hex', 'leather', 'carbon', 'wood', 'ribs', 'dots', 'waves'].concat(P.LIST.map(p => p.id)).find(q => !used.includes(q)) || 'hex'; S.zones.push({ ...newZone(id, clamp(scale, 0.6, 2)), seed: roll(id) }); S.on = S.zones.length - 1; suit(zone()); }); setSub(false); setTool('face'); hint('Click the faces for this texture.'); }; tabs.push(b); }
-  if (S.zones.length > 1) { const b = document.createElement('button'); b.className = 'add'; b.textContent = 'Delete'; b.onclick = () => edit(() => { const k = S.on + 1; S.zones.splice(S.on, 1); S.sel = S.sel.map(v => v === k ? 0 : v > k ? v - 1 : v); S.strokes = S.strokes.filter(s => s.k !== k).map(s => s.k > k ? { ...s, k: s.k - 1 } : s); S.on = max(0, S.on - 1); }); tabs.push(b); }
+  if (S.zones.length > 1) { const b = document.createElement('button'); b.className = 'add'; b.textContent = 'Delete'; b.onclick = () => edit(() => { const k = S.on + 1; S.zones.splice(S.on, 1); S.sel = S.sel.map(v => ofZone(v) === k ? 0 : ofZone(v) > k ? v - 1 : v); S.strokes = S.strokes.filter(s => s.k !== k).map(s => s.k > k ? { ...s, k: s.k - 1 } : s); S.on = max(0, S.on - 1); }); tabs.push(b); }
   $('zones').replaceChildren(...tabs);
   for (const b of $('groups').children) b.setAttribute('aria-pressed', b.textContent === group);
   const cur = own ? z.src.kind : z.src.id;
@@ -508,7 +547,7 @@ const LOOKS = { wood: ['#a9713f', '#6b4324'], bark: ['#7a5a3e', '#3f2d20'], plan
 const look = z => LOOKS[z.src.id] || ['#7f8792', '#474c55'];
 function suit(z) { if (S.paint && z.src.kind === 'pattern' && z.src.id !== 'plain' && !z.mine) [z.color, z.low] = look(z); } // mine: the person picked the color, so it stays
 function startPaint() { if (S.paint) return; S.paint = true; for (const z of S.zones) { suit(z); if (!z.color) z.color = '#2b2b30'; } if (prefs.format !== '3mf') { prefs.format = '3mf'; hint('Colors are kept in 3MF files, so the file type is now 3MF.'); } }
-const usedInks = () => { const all = inkKeys(), k = new Set(); if (model) { const on = new Set(S.sel); for (const s of S.strokes) if (s.k) on.add(s.k); for (const i of on) { if (!i) { k.add(all[0]); continue; } const z = S.zones[i - 1]; if (!z) continue; k.add(all[2 * i - 1]); if (z.src.id !== 'plain' && (z.two || z.src.kind !== 'pattern')) k.add(all[2 * i]); } if (S.strokes.length && on.has(0)) k.add(all[0]); } return [...k]; };
+const usedInks = () => { const all = inkKeys(), k = new Set(); if (model) { const on = new Set(S.sel); for (const s of S.strokes) if (s.k) on.add(s.s ? s.k | SMOOTH : s.k); for (const v of on) { const i = ofZone(v); if (!i) { k.add(all[0]); continue; } const z = S.zones[i - 1]; if (!z) continue; k.add(all[2 * i - 1]); if (!(v & SMOOTH) && z.src.id !== 'plain' && (z.two || z.src.kind !== 'pattern')) k.add(all[2 * i]); } if (S.strokes.length && on.has(0)) k.add(all[0]); } return [...k]; };
 $('paint').onchange = e => edit(() => { if (e.target.checked) startPaint(); else S.paint = false; });
 for (const [id, put] of [['cBase', v => { S.base = v; }], ['cHigh', v => { zone().color = v; zone().mine = true; }], ['cLow', v => { zone().low = v; zone().mine = true; }]]) { $(id).oninput = e => { dragging = true; edit(() => put(e.target.value), id); }; $(id).onchange = () => { dragging = false; queued = true; pump(); }; }
 $('two').onchange = e => edit(() => { zone().two = e.target.checked; if (!zone().low) zone().low = look(zone())[1]; });
@@ -698,7 +737,8 @@ let scaled = false;
 function transform(m, f = 1) { // applies to the model, brush marks and stamps alike; it starts a fresh undo history
   if (!model || recut) return; const ap = p => [0, 1, 2].map(i => m[i * 3] * p[0] + m[i * 3 + 1] * p[1] + m[i * 3 + 2] * p[2]), rot = p => ap(p).map(x => x / f);
   S = { ...S, zones: S.zones.map(z => ({ ...z, stamp: z.stamp && { p: ap(z.stamp.p), n: rot(z.stamp.n) } })), strokes: S.strokes.map(s => { const p = ap([s.x, s.y, s.z]); return { ...s, x: p[0], y: p[1], z: p[2], r: s.r * f, n: rot(s.n) }; }) };
-  if (recut) return; S.cuts = S.cuts.map(c => ({ ...c, p: ap(c.p), n: rot(c.n), ...(c.path ? { path: c.path.map(ap), dir: rot(c.dir) } : {}), ...(c.bore ? { bore: c.bore * f, deep: c.deep * f, len: c.len * f, ...(f === 1 ? {} : fitTo(c.bore * f, c.kind === 'hole')) } : {}) })); // a new thread keeps its real size when the model is scaled; one in an existing hole follows the hole if (S.cuts.length) recut = { remap: true, old: model, sel: S.sel, pick: S.pick, was: snap(), ap };
+  if (recut) return; S.cuts = S.cuts.map(c => ({ ...c, p: ap(c.p), n: rot(c.n), ...(c.path ? { path: c.path.map(ap), dir: rot(c.dir) } : {}), ...(c.bore ? { bore: c.bore * f, deep: c.deep * f, len: c.len * f, ...(f === 1 ? {} : fitTo(c.bore * f, c.kind === 'hole')) } : {}) })); // a new thread keeps its real size when the model is scaled; one in an existing hole follows the hole
+  if (S.cuts.length) recut = { remap: true, old: model, sel: S.sel, pick: S.pick, was: snap(), ap };
   scaled = f !== 1; undoStack.length = redoStack.length = 0; doc.xform = mulM(m, doc.xform || [1, 0, 0, 0, 1, 0, 0, 0, 1]); token++; thinKey = ''; busy(S.cuts.length ? working() : 'Changing the model'); send({ type: 'xform', m, cuts: S.cuts, angle: S.angleTol });
 }
 $('modelBox').onclick = e => { const a = e.target.dataset.turn; if (a) transform({ x: [1, 0, 0, 0, 0, -1, 0, 1, 0], y: [0, 0, 1, 0, 1, 0, -1, 0, 0], z: [0, -1, 0, 1, 0, 0, 0, 0, 1] }[a]); };
@@ -738,8 +778,9 @@ $('export').onclick = () => {
   if (ready) return offer(ready);
   if (!model || exporting) return; if (inClaude && !downloads) return void ($('est').textContent = 'Still connecting. Try again in a moment.');
   exporting = true; $('export').disabled = true; $('est').textContent = 'Working. Fine detail can take up to a minute.';
-  const name = doc.name.replace(/\.[^.]+$/, '') + '-textured'; send({ type: 'export', ...plain(), target: prefs.quality, cap: max(CAP, model.nt + 1e6), format: prefs.format, name, inks: inks(), keys: inkKeys() });
+  const name = doc.name.replace(/\.[^.]+$/, '') + '-textured'; send({ type: 'export', ...plain(), target: prefs.quality, cap: max(CAP, model.nt + 1e6), format: prefs.format, name, inks: withFlats(inks()), keys: withFlats(inkKeys()), same: sameInk() });
 };
+async function giveFile(filename, data) { if (downloads) return downloads.save({ filename, data }); const a = document.createElement('a'); a.href = URL.createObjectURL(data); a.download = filename; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 6e4); }
 async function finishExport(m) {
   busy(''); exporting = false; $('export').disabled = false; m.filename = doc.name.replace(/\.[^.]+$/, '') + '-textured.' + (prefs.format === 'obj' || (prefs.format === 'stl' && m.pieces > 1) ? 'zip' : prefs.format);
   m.line = `${m.nt.toLocaleString()} triangles, ${m.pieces > 1 ? m.pieces + ' separate parts, ' : ''}${m.colors?.length > 1 && prefs.format === '3mf' ? m.colors.length + ' colors, ' : ''}${(m.blob.size / 1e6).toFixed(1)} MB, ${m.open || m.tangled ? (m.open + m.tangled).toLocaleString() + ' open or shared edges, as in the original' : 'watertight'}${m.capped ? '. Detail was eased to stay within 3 million triangles' : ''}.`;
@@ -748,8 +789,7 @@ async function finishExport(m) {
 async function offer(m) {
   const say = t => { $('est').textContent = t; };
   try {
-    if (downloads) { say('Confirm the save. ' + m.line); await downloads.save({ filename: m.filename, data: m.blob }); }
-    else { const a = document.createElement('a'); a.href = URL.createObjectURL(m.blob); a.download = m.filename; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 6e4); }
+    if (downloads) say('Confirm the save. ' + m.line); await giveFile(m.filename, m.blob);
     ready = null; $('export').textContent = 'Save model'; say((downloads ? 'Saved ' : 'Finished ') + m.filename + ': ' + m.line);
   } catch (e) {
     const c = e?.code; if (['declined', 'rate_limited', 'unavailable'].includes(c) || !c) { ready = m; $('export').textContent = 'Save ' + m.filename; say(c === 'declined' ? 'Not saved. The file is ready if you change your mind.' : 'The save did not go through. Press again to retry.'); }
@@ -760,7 +800,7 @@ function stale() { if (ready) { ready = null; $('export').textContent = 'Save mo
 
 /* ---------- remembering your work ---------- */
 const db = new Promise(res => { try { const r = indexedDB.open('texture-press', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => res(null); } catch { res(null); } });
-async function save() { store.set('prefs', prefs); const d = await db; if (!d || !model) return; try { const used = {}; for (const z of S.zones) if (z.src.key && images.has(z.src.key)) used[z.src.key] = images.get(z.src.key); d.transaction('kv', 'readwrite').objectStore('kv').put({ v: 1, doc, S: snap(), images: used }, 'work'); } catch {} }
+async function save() { store.set('prefs', prefs); const d = await db; if (!d || !model) return; try { d.transaction('kv', 'readwrite').objectStore('kv').put({ v: 1, doc, S: snap(), images: usedImages() }, 'work'); } catch {} }
 async function restore() { const d = await db; if (!d) return null; return new Promise(res => { try { const q = d.transaction('kv').objectStore('kv').get('work'); q.onsuccess = () => res(q.result); q.onerror = () => res(null); } catch { res(null); } }); }
 
 /* ---------- keys ---------- */
@@ -769,7 +809,7 @@ addEventListener('keydown', e => {
   const k = e.key.toLowerCase();
   if ((e.ctrlKey || e.metaKey) && (k === 'z' || k === 'y')) { e.preventDefault(); return k === 'y' || e.shiftKey ? step(redoStack, undoStack) : step(undoStack, redoStack); }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
-  if (k === 'f') setTool('face'); else if (k === 's') setTool('split'); else if (k === 't') $('turns').firstElementChild.click(); else if (k === 'b') setTool('brush'); else if (k === 'c') $('tCut').click(); else if ((k === 'delete' || k === 'backspace') && (tool === 'cut' || tool === 'thread')) $(tool === 'cut' ? 'cDel' : 'tDel').click(); else if (k === 'h') setTool('thread'); else if (k === 'escape') armed ? arm(false) : setTool('face'); else if (k === 'd' && tool === 'cut') arm(!armed); else if (k === 'r') $('shuffle').click(); else if (k === 'w') $('vMesh').click(); else if (k === '0') frameView(); else if (k === '7') $('vTop').click(); else if (k === '1') $('vFront').click(); else if (k === 'o' && !e.repeat) showOrig(true);
+  if (k === 'f') setTool('face'); else if (k === 's') setTool('split'); else if (k === 't') $('turns').firstElementChild.click(); else if (k === 'b') setTool('brush'); else if (k === 'm' && !$('mSmooth').hidden && !$('mSmooth').disabled) mode === 'smooth' ? setSub(false) : $('mSmooth').click(); else if (k === 'c') $('tCut').click(); else if ((k === 'delete' || k === 'backspace') && (tool === 'cut' || tool === 'thread')) $(tool === 'cut' ? 'cDel' : 'tDel').click(); else if (k === 'h') setTool('thread'); else if (k === 'escape') armed ? arm(false) : setTool('face'); else if (k === 'd' && tool === 'cut') arm(!armed); else if (k === 'r') $('shuffle').click(); else if (k === 'w') $('vMesh').click(); else if (k === '0') frameView(); else if (k === '7') $('vTop').click(); else if (k === '1') $('vFront').click(); else if (k === 'o' && !e.repeat) showOrig(true);
   else if (k === '[' || k === ']') { $('brush').value = +$('brush').value + (k === ']' ? 6 : -6); if (ring.visible) { ring.scale.setScalar(brushR()); redraw(); } }
 });
 addEventListener('keyup', e => { if (e.key.toLowerCase() === 'o') showOrig(false); });
