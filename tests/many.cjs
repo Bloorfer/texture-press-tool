@@ -1,0 +1,18 @@
+// 32 textures and colors on one model: added through the panel, painted, previewed with their own looks, and saved so slicers read every filament
+const h=require('./h.cjs'),{execFileSync}=require('child_process');(async()=>{const s=await h.start(),{p}=s;await p.goto(s.url);await s.settle();const ok=(n,v)=>console.log(v?'ok  ':'FAIL',n);
+await p.selectOption('#sample','tile');await p.waitForFunction(()=>/tile/i.test(document.getElementById('name').textContent));await s.settle();await p.click('[data-q=none]');
+await p.click('.card:has-text("Color only")');for(let i=1;i<32;i++){await p.click('#zones button:text-is("Add texture")');if(i>4)await p.click('.card:has-text("Color only")')}
+ok('color-only tabs start in different colors',await p.evaluate(()=>{const c=TP.S.zones.filter(z=>z.src.id==='plain').map(z=>z.color);return new Set(c).size===c.length}));ok('32 fit',await p.evaluate(()=>TP.S.zones.length)===32);ok('no more offered',!await p.locator('#zones button:text-is("Add texture")').count());ok('same names are numbered',await p.locator('#zones button:text-is("Color only 28")').count()===1);
+// a dab of each on the top face, straight into the state, then one real edit so it redraws
+await p.click('#vTop');await p.waitForTimeout(800);await p.evaluate(()=>{const V=document.getElementById('view').getBoundingClientRect(),S=TP.S,b=TP.model.box,w=b.size[0]/8,d=b.size[1]/4;S.strokes=S.zones.map((z,i)=>{z.color='#'+(0x102030+i*0x070503).toString(16).padStart(6,'0');z.depth=.3;z.size=Math.min(z.size,3);z.mine=true;const[x,y]=TP.screen([b.lo[0]+w*(i%8+.5),b.lo[1]+d*((i>>3)+.5),b.hi[2]]),h=TP.hit(x+V.left,y+V.top);return{k:i+1,x:h.p[0],y:h.p[1],z:h.p[2],r:Math.min(w,d)*.4,n:h.n,t:h.t}});S.zones[31].fil={finish:'silk',kind:'two',more:['#ff0000']}});
+const t=Date.now();await p.click('#fFinish [data-v=matte]');await s.settle();console.log('preview',Date.now()-t,'ms');
+const seen=await p.evaluate(()=>{const a=TP.mesh.geometry.attributes.ink.array,q=new Set();for(let i=0;i<a.length;i+=2)q.add(a[i]);return q.size});ok('preview shows '+seen+' colors',seen===33);ok('note',/33 filaments.*too many/.test(await p.textContent('#inkNote')));
+await p.click('#vTop');await p.waitForTimeout(700);await p.screenshot({path:h.OUT+'many.png'});
+const get=async()=>{const[d]=await Promise.all([p.waitForEvent('download',{timeout:60000}),p.click('#export')]);await d.saveAs(h.OUT+'many.3mf');return execFileSync('unzip',['-p',h.OUT+'many.3mf','3D/3dmodel.model'],{maxBuffer:1e9}).toString()};
+await p.evaluate(()=>{TP.S.zones[30].color=TP.S.zones[29].color;TP.S.zones[30].fil=TP.S.zones[29].fil=null});await p.click('#fFinish [data-v=silk]');await s.settle();
+const x=await get();ok('32 colors in the file',(x.match(/<m:color /g)||[]).length===32);
+// read the paint back the way OrcaSlicer's TriangleSelector::deserialize does: last character first, four bits each
+const state=c=>{const n=[...c].reverse().map(v=>parseInt(v,16));if((n[0]&3))return -1;if((n[0]>>2)<3)return n[0]>>2;return n[1]===15?n[2]+18:n[1]+3};let wrong=0,prusa=0;const all=new Set();for(const m of x.matchAll(/p1="(\d+)"( paint_color="(\w+)")?( slic3rpe:mmu_segmentation="(\w+)")?/g)){const i=+m[1];if(!i)continue;all.add(i);if(state(m[3]||'0')!==i+1)wrong++;if((i<15)!==!!m[5]||(m[5]&&state(m[5])!==i+1))prusa++}
+ok('filaments 2 to 32 painted, each read back right',all.size===31&&!wrong);ok('PrusaSlicer gets only what it can read',!prusa);
+for(let i=0;i<3;i++)await p.click('#zones button:text-is("Delete")');await s.settle();ok('delete',await p.evaluate(()=>TP.S.zones.length===29&&TP.S.strokes.length===29));
+ok('no errors '+s.errs.join('|').slice(0,900),!s.errs.length);await s.stop()})().catch(e=>{console.log('FAIL',e.message.slice(0,600));process.exit(1)});

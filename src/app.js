@@ -4,7 +4,8 @@ import { MeshBVH, acceleratedRaycast } from 'three-mesh-bvh';
 
 const $ = id => document.getElementById(id), P = self.Patterns, { min, max, sqrt, round, hypot } = Math;
 const clamp = (x, a, b) => min(b, max(a, x));
-const COLORS = [[47, 91, 234], [212, 60, 34], [18, 128, 88], [138, 72, 212], [190, 40, 116], [0, 118, 146], [146, 104, 0], [92, 98, 116]];
+const COLORS = [[47, 91, 234], [212, 60, 34], [18, 128, 88], [138, 72, 212], [190, 40, 116], [0, 118, 146], [146, 104, 0], [92, 98, 116]]; // one for each texture, dark enough for white text
+for (let i = 0; COLORS.length < 32; i++) { const h = (20 + i * 137.508) % 360, s = i % 2 ? 0.5 : 0.85, f = (n, l) => { const k = (n + h / 30) % 12; return round(255 * (l - s * min(l, 1 - l) * max(-1, min(k - 3, 9 - k, 1)))); }; let l = i % 3 ? 0.46 : 0.34, c; do { c = [f(0, l), f(8, l), f(4, l)]; l -= 0.02; } while (c.reduce((q, v, j) => q + [0.2126, 0.7152, 0.0722][j] * (v / 255) ** 2.2, 0.05) > 0.21); COLORS.push(c); }
 const hex = c => '#' + c.map(x => x.toString(16).padStart(2, '0')).join(''), rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
 const css = c => `rgb(${c})`;
 const CAP = 3e6;
@@ -147,11 +148,11 @@ scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8494, 0.95));
 const key = new THREE.DirectionalLight(0xffffff, 2.9); key.castShadow = true; key.shadow.mapSize.set(2048, 2048); key.shadow.radius = 5; scene.add(key, key.target);
 const rim = new THREE.DirectionalLight(0xffffff, 0.5); scene.add(rim, rim.target);
 const world = new THREE.Group(); scene.add(world); // moves the model onto the bed without changing its coordinates
-const SLOTS = 18, vecs = V => ({ value: Array.from({ length: SLOTS }, () => new V()) }), uF = { uC2: vecs(THREE.Color), uC3: vecs(THREE.Color), uC4: vecs(THREE.Color), uFil: vecs(THREE.Vector4), uFade: { value: 50 } }; uF.uFil.value[0].set(0, 0, 0, 0);
+const SLOTS = 2 * COLORS.length + 2, filData = new Float32Array(SLOTS * 16), filTex = new THREE.DataTexture(filData, 4, SLOTS, THREE.RGBAFormat, THREE.FloatType), uF = { uFils: { value: filTex }, uFade: { value: 50 } }; // a row for each color: its look, then the other colors in the spool
 function showFils() { // slot 0 is the plain look, for areas and models without color
-  fils().forEach((f, i) => { if (++i >= SLOTS) return; const m = f.more, k = KINDS[f.kind]; for (const [u, c] of [[uF.uC2, m[0]], [uF.uC3, m[1]], [uF.uC4, m[2]]]) u.value[i].set(c || '#000'); uF.uFil.value[i].set(f.finish === 'silk' ? 1 : f.finish === 'matte' ? -1 : 0, +(k === 1), +(k === 2), +(k === 3)); }); uF.uFade.value = S.fade || 50; redraw();
+  fils().forEach((f, i) => { if (++i >= SLOTS) return; const k = KINDS[f.kind]; filData.set([f.finish === 'silk' ? 1 : f.finish === 'matte' ? -1 : 0, +(k === 1), +(k === 2), +(k === 3)], i * 16); for (let j = 0; j < 3; j++) new THREE.Color(f.more[j] || '#000').toArray(filData, i * 16 + 4 + j * 4); }); filTex.needsUpdate = true; uF.uFade.value = S.fade || 50; redraw();
 }
-const FILV = `attribute vec2 ink; uniform vec3 uC2[${SLOTS}], uC3[${SLOTS}], uC4[${SLOTS}]; uniform vec4 uFil[${SLOTS}]; varying vec4 vC2, vC3, vFil; varying vec3 vC4;\n`;
+const FILV = `attribute vec2 ink; uniform highp sampler2D uFils; varying vec4 vC2, vC3, vFil; varying vec3 vC4;\n`;
 // Two and three color spools carry the colors side by side, so which one shows depends on the way a wall faces and where you look from. Rainbow spools change along their length, so with height.
 const FILF = `
 vec3 filN = inverseTransformDirection(normal, viewMatrix), filV = inverseTransformDirection(normalize(vViewPosition), viewMatrix);
@@ -169,7 +170,7 @@ const uHover = { value: -1 }, uTint = { value: new THREE.Color() };
 const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0 });
 mat.onBeforeCompile = s => {
   Object.assign(s.uniforms, uF, { uHover, uTint });
-  s.vertexShader = FILV + 'attribute float reg; varying float vReg;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvReg = reg; { int k = int(ink.x + 0.5); float q = pow(ink.y / 255.0, 2.2); vC2 = vec4(uC2[k] * q, (modelMatrix * vec4(transformed, 1.0)).z); vC3 = vec4(uC3[k] * q, 0.0); vC4 = uC4[k] * q; vFil = uFil[k]; }');
+  s.vertexShader = FILV + 'attribute float reg; varying float vReg;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvReg = reg; { int k = int(ink.x + 0.5); float q = pow(ink.y / 255.0, 2.2); vC2 = vec4(texelFetch(uFils, ivec2(1, k), 0).rgb * q, (modelMatrix * vec4(transformed, 1.0)).z); vC3 = vec4(texelFetch(uFils, ivec2(2, k), 0).rgb * q, 0.0); vC4 = texelFetch(uFils, ivec2(3, k), 0).rgb * q; vFil = texelFetch(uFils, ivec2(0, k), 0); }');
   s.fragmentShader = 'uniform float uHover, uFade; uniform vec3 uTint; varying float vReg; varying vec4 vC2, vC3, vFil; varying vec3 vC4;\n' + s.fragmentShader.replace('#include <lights_physical_fragment>', FILF + '#include <lights_physical_fragment>' + FILM).replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n#ifdef USE_COLOR_ALPHA\nif (vColor.a < 0.5) normal = normalize(cross(dFdx(vViewPosition), dFdy(vViewPosition)));\n#endif');
 };
 const mesh = new THREE.Mesh(new THREE.BufferGeometry(), mat); mesh.castShadow = mesh.receiveShadow = true; mesh.frustumCulled = false;
@@ -332,7 +333,7 @@ function drawSwatch(c, p, rgb, seed = 0) { // a small lit sample of the real hei
   const box = $('swatches');
   const ic = card('Your image', () => { const z = zone(); if (z.src.kind === 'image') return; $('imgFile').click(); }); ic.insertAdjacentHTML('beforeend', '<span class="ico"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m4 17 5-5 4 4 3-3 4 4"/><circle cx="15.5" cy="9.5" r="1.3"/></svg></span>');
   const tc = card('Your text', () => { if (zone().src.kind !== 'text') useText({ text: 'GRIP', font: 'cond', align: 'center', gap: 1 }, true); }); tc.insertAdjacentHTML('beforeend', '<span class="ico"><b>Aa</b></span>');
-  const pc = card('Color only', () => edit(() => { const z = zone(); z.src = { kind: 'pattern', id: 'plain' }; z.seed = 0; z.stamp = null; if (!z.color) z.color = highOf(z, S.on); startPaint(); })); pc.insertAdjacentHTML('beforeend', '<span class="ico"><span class="drops"><i style="background:#e8862e"></i><i style="background:#d4c23a"></i><i style="background:#3f8fb5"></i></span></span>');
+  const pc = card('Color only', () => edit(() => { const z = zone(); z.src = { kind: 'pattern', id: 'plain' }; z.seed = 0; z.stamp = null; if (!z.color || (!z.mine && S.zones.some(o => o !== z && o.color === z.color))) z.color = hex(COLORS[S.on]); startPaint(); })); pc.insertAdjacentHTML('beforeend', '<span class="ico"><span class="drops"><i style="background:#e8862e"></i><i style="background:#d4c23a"></i><i style="background:#3f8fb5"></i></span></span>');
   cards.set('plain', pc); cards.set('image', ic); cards.set('text', tc); box.append(ic, tc, pc);
   for (const p of P.LIST) { const b = card(p.name, () => edit(() => { const z = zone(), was = z.src.kind === 'pattern' && z.src.id !== 'plain' ? P.get(z.src.id) : null, f = was ? clamp(z.size / was.size, 0.4, 3) : clamp(scale, 0.6, 2), g = was ? clamp(z.depth / was.depth, 0.4, 2.5) : 1; z.src = { kind: 'pattern', id: p.id }; z.seed = roll(p.id); suit(z); z.size = +(p.size * f).toFixed(2); z.depth = +(p.depth * g).toFixed(2); if (!was) { z.invert = false; z.stamp = null; } })); const c = document.createElement('canvas'); c.width = 120; c.height = 96; b.append(c); b.dataset.group = p.group; cards.set(p.id, b); box.append(b); }
   const todo = [...P.LIST]; (function next() { const end = performance.now() + 12; while (todo.length && performance.now() < end) { const p = todo.shift(); drawSwatch(cards.get(p.id).lastElementChild, p, [176, 171, 184]); } if (todo.length) setTimeout(next, 8); })();
@@ -370,8 +371,8 @@ $('format').onchange = e => { prefs.format = e.target.value; estimate(); issues(
 function render() {
   const z = zone(), c = COLORS[S.on], own = z.src.kind !== 'pattern';
   document.documentElement.style.setProperty('--zone', css(c));
-  const tabs = S.zones.map((q, i) => { const b = document.createElement('button'); b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', i === S.on); b.style.setProperty('--c', S.paint ? spool(q, i) : css(COLORS[i])); b.append(document.createElement('i'), nameOf(q)); b.onclick = () => { S.on = i; render(); save(); }; return b; });
-  if (S.zones.length < COLORS.length) { const b = document.createElement('button'); b.className = 'add'; b.textContent = 'Add texture'; b.onclick = () => { edit(() => { const used = S.zones.map(q => q.src.id), id = ['hex', 'leather', 'carbon', 'wood', 'ribs', 'dots', 'waves'].find(q => !used.includes(q)); S.zones.push({ ...newZone(id, clamp(scale, 0.6, 2)), seed: roll(id) }); S.on = S.zones.length - 1; suit(zone()); }); setSub(false); setTool('face'); hint('Click the faces for this texture.'); }; tabs.push(b); }
+  const tabs = S.zones.map((q, i) => { const b = document.createElement('button'); b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', i === S.on); b.style.setProperty('--c', S.paint ? spool(q, i) : css(COLORS[i])); const n = nameOf(q), same = S.zones.filter(o => nameOf(o) === n); b.append(document.createElement('i'), same.length > 1 ? n + ' ' + (same.indexOf(q) + 1) : n); b.onclick = () => { S.on = i; render(); save(); }; return b; });
+  if (S.zones.length < COLORS.length) { const b = document.createElement('button'); b.className = 'add'; b.textContent = 'Add texture'; b.onclick = () => { edit(() => { const used = S.zones.map(q => q.src.id), id = ['hex', 'leather', 'carbon', 'wood', 'ribs', 'dots', 'waves'].concat(P.LIST.map(p => p.id)).find(q => !used.includes(q)) || 'hex'; S.zones.push({ ...newZone(id, clamp(scale, 0.6, 2)), seed: roll(id) }); S.on = S.zones.length - 1; suit(zone()); }); setSub(false); setTool('face'); hint('Click the faces for this texture.'); }; tabs.push(b); }
   if (S.zones.length > 1) { const b = document.createElement('button'); b.className = 'add'; b.textContent = 'Delete'; b.onclick = () => edit(() => { const k = S.on + 1; S.zones.splice(S.on, 1); S.sel = S.sel.map(v => v === k ? 0 : v > k ? v - 1 : v); S.strokes = S.strokes.filter(s => s.k !== k).map(s => s.k > k ? { ...s, k: s.k - 1 } : s); S.on = max(0, S.on - 1); }); tabs.push(b); }
   $('zones').replaceChildren(...tabs);
   for (const b of $('groups').children) b.setAttribute('aria-pressed', b.textContent === group);
@@ -514,7 +515,7 @@ $('two').onchange = e => edit(() => { zone().two = e.target.checked; if (!zone()
 $('match').onclick = () => edit(() => { const z = zone(); z.mine = false; z.fil = z.lowFil = null; suit(z); });
 ctls.push(() => { const z = zone(), flat = z.src.id === 'plain', art = z.src.kind !== 'pattern'; $('paint').checked = S.paint; $('inks').hidden = !S.paint; $('cBase').value = S.base; $('cHigh').value = highOf(z, S.on); $('cLow').value = lowOf(z); $('two').checked = !!z.two;
   $('twoBox').hidden = flat || art; $('lowBox').hidden = flat || (!art && !z.two); $('levelBox').hidden = flat || art || !z.two; $('match').hidden = flat || art || (!z.mine && z.color === look(z)[0]);
-  $('lowBox').lastElementChild.textContent = art ? 'Behind it' : 'Low parts'; const n = usedInks().length; $('inkNote').textContent = n > 1 ? `Your slicer needs ${n} filaments, in this order: model, then each texture. Set them up before opening the file.` : ''; });
+  $('lowBox').lastElementChild.textContent = art ? 'Behind it' : 'Low parts'; const n = usedInks().length; $('inkNote').textContent = n > 1 ? `Your slicer needs ${n} filaments, in this order: model, then each texture. Set them up before opening the file.` + (n > 32 ? ' That is too many: OrcaSlicer reads at most 32.' : n > 15 ? ' PrusaSlicer reads at most 15.' : '') : ''; });
 
 let who = 1; // whose filament the controls below show: 0 the model, 1 this texture, 2 its low parts
 const SETS = { 'Silk, one color': { Gold: ['#d9a62e'], Silver: ['#c3c7cd'], Copper: ['#c06a3c'], Bronze: ['#8f6a35'], Red: ['#c2202c'], Blue: ['#2458c4'], Green: ['#1f9150'], Purple: ['#7a35b8'], White: ['#f0eee8'] },

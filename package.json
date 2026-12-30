@@ -1,6 +1,6 @@
 {
   "name": "texture-press",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "license": "MIT",
   "private": true,
   "description": "Adds printable textures and color to STL, OBJ and 3MF models",

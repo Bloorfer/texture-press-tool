@@ -41,7 +41,7 @@ The colors you see (blue, red and so on) only show which texture is where. They 
 Click a pattern to use it. The names above the pictures (Grip, Geometric, Woven, Natural, Built, Decorative) narrow the list.
 
 - **Shuffle** makes a new version of a natural pattern such as wood, bark, stone or crystals, so no two parts match. The version number lets you get the same one back later.
-- **Add texture** puts a second pattern on the same model. Each has its own tab and settings. Where two meet, they blend together. Turn that off with **Blend into neighboring textures** under Fit and edges.
+- **Add texture** puts a second pattern on the same model. Each has its own tab and settings. Where two meet, they blend together. Turn that off with **Blend into neighboring textures** under Fit and edges. A model can have up to 32 textures and colors.
 - **My presets** keeps settings you like, in this browser.
 
 ## Choosing where it goes
@@ -105,7 +105,7 @@ The other ways to split: **By direction** separates top, sides and front, **With
 3. Tick **Give the low parts their own color**, then choose colors for the bricks and the mortar. **Low up to** sets how much counts as mortar.
 4. Save as **3MF**. STL files cannot hold color.
 
-Set up your filaments in the slicer before you open the file, in the order the panel lists. To color an area without any texture, use the **Color only** pattern.
+Set up your filaments in the slicer before you open the file, in the order the panel lists. Two textures with the same color share one filament. OrcaSlicer reads up to 32 filaments from a file, and PrusaSlicer up to 15. To color an area without any texture, use the **Color only** pattern.
 
 ### Preview a filament
 

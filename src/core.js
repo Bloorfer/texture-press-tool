@@ -583,7 +583,7 @@ function check(T, nv) { const E = edges(T, nv); let open = 0, tangled = 0; for (
 // palette: color per ink number. pick: the areas a click takes, when smooth faces have been split.
 function display(m, b, palette, pick) {
   const { P, T, O, H, nv, nt, F, base } = b, { sel, paint } = b.job, area = pick || m.region, faces = m.region;
-  const region = new Float64Array(m.nt); for (let t = 0; t < m.nt; t++) region[t] = (faces[t] * 4194304 + area[t]) * 16 + sel[t]; // corners are kept apart wherever any of the three changes
+  const region = new Float64Array(m.nt); for (let t = 0; t < m.nt; t++) region[t] = (faces[t] * 4194304 + area[t]) * 64 + sel[t]; // corners are kept apart wherever any of the three changes
   const head = new Int32Array(nv).fill(-1), src = [], reg = [], next = [], idx = new Uint32Array(nt * 3), par = [];
   for (let i = 0; i < nt * 3; i++) { const v = T[i], o = O[(i / 3) | 0], r = region[o]; let s = head[v]; while (s >= 0 && reg[s] !== r) s = next[s]; if (s < 0) { s = src.length; src.push(v); reg.push(r); par.push(o); next.push(head[v]); head[v] = s; } idx[i] = s; }
   const n = src.length, sm = new Int32Array(n), sh = new Int32Array(nv).fill(-1); // corners that share a smooth face also share their shading

@@ -203,11 +203,11 @@ function* lines(count, each, head, tail) {
 }
 function* join(...its) { for (const it of its) yield* it; }
 // colors: ['#rrggbb', ...], ink: the color number of each triangle. Slicers disagree on how a painted model is stored, so it is written
-// three ways: the standard color group (Bambu Studio), paint_color (OrcaSlicer) and slic3rpe:mmu_segmentation (PrusaSlicer).
-const PAINT = ['4', '8', '0C', '1C', '2C', '3C', '4C', '5C', '6C', '7C', '8C', '9C', 'AC', 'BC', 'CC', 'DC'];
+// three ways: the standard color group (Bambu Studio), paint_color (OrcaSlicer) and slic3rpe:mmu_segmentation (PrusaSlicer, which stops at filament 15).
+const PAINT = ['4', '8', '0C', '1C', '2C', '3C', '4C', '5C', '6C', '7C', '8C', '9C', 'AC', 'BC', 'CC', 'DC', 'EC', '0FC', '1FC', '2FC', '3FC', '4FC', '5FC', '6FC', '7FC', '8FC', '9FC', 'AFC', 'BFC', 'CFC', 'DFC', 'EFC']; // filament 1 to 32, the same table as in OrcaSlicer's Model.cpp
 function write3MF(list, colors) { // list: [{P, T, ink}], one object in the slicer each
   const on = colors && colors.length > 1, any = colors && colors.length > 0;
-  const tail = any ? colors.map((_, i) => i ? ` pid="2" p1="${i}" paint_color="${PAINT[i]}" slic3rpe:mmu_segmentation="${PAINT[i]}"` : ' pid="2" p1="0"') : null;
+  const tail = any ? colors.map((_, i) => i ? ` pid="2" p1="${i}"${PAINT[i] ? ` paint_color="${PAINT[i]}"` : ''}${i < 15 ? ` slic3rpe:mmu_segmentation="${PAINT[i]}"` : ''}` : ' pid="2" p1="0"') : null;
   const ns = any ? ' xmlns:m="http://schemas.microsoft.com/3dmanufacturing/material/2015/02" xmlns:slic3rpe="http://schemas.slic3r.org/3mf/2017/06"' : '';
   const group = any ? '<m:colorgroup id="2">' + colors.map(c => `<m:color color="${c.toUpperCase()}FF"/>`).join('') + '</m:colorgroup>' : '';
   return zip([
